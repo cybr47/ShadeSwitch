@@ -2,9 +2,9 @@ name: Build APKs
 
 on:
   push:
-    branches: [main, no-swipe-panel-switch, area-increase, v2, v2-glass-native, v2-glass-fade, v2-glass-fade-constraints, v2-glass-fade-eventperf, v3-dual-motion]
+    branches: [main, v3-dual-motion]
   pull_request:
-    branches: [main, no-swipe-panel-switch, area-increase]
+    branches: [main]
   workflow_dispatch:
 
 permissions:

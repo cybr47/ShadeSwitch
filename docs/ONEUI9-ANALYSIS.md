@@ -6,19 +6,14 @@ SHA-256: `81a9e975a9a88a92a94f855c1c4a69dc68dcff28b5e28adfac5adc8ebebc68b4`.
 
 All five DEX files were enumerated with Androguard 4.1.4. Relevant methods were disassembled and decompiled with DAD. Where DAD produces ambiguous control flow/types, DEX instructions are authoritative. The proprietary APK/decompiled Samsung source is not redistributed.
 
-## v2 scope: gesture handling only
+## Scope
 
-The original OneUI-QSlagfix main branch modified media waveform sampling (`stepX`) in
-Samsung's visualizer. **ShadeSwitch v2 does not install any of those sampling
-hooks.** Its only optional SystemUI hooks are the header-only vertical panel
-gesture and the Together-style compact Quick QS row. With both toggles disabled,
-there are no SystemUI method hooks installed.
+These notes cover the vertical header gesture. The horizontal animation is described in
+[SCENE-RETENTION.md](SCENE-RETENTION.md), [CONSTRAINT-OPTIMIZATION.md](CONSTRAINT-OPTIMIZATION.md) and
+[EVENT-FANOUT-PERF.md](EVENT-FANOUT-PERF.md). The media waveform sampling hooks from the original
+OneUI-QSlagfix project are not installed.
 
-The previous renderer investigation remains in the repository's historical
-branches. There is no evidence that coarsening visualizer sampling is necessary
-to improve native horizontal panel transitions.
-
-## Panel switching contracts for the separate branch
+## Panel switching contracts
 
 Verified in classes3.dex:
 - `SecPanelSplitHelper`: `currentState:int`, `stateOnDown:int`, `stateToChange:int`, `panelExpanded:boolean`, `draggedFraction:float`, `panelSlideEventHandler`; `onIntercept(MotionEvent)`, `handleTouch(MotionEvent)`, `slide(float,Direction,boolean)`, `slide$1(int)`, `updateState(int)`, `setDraggedFraction(float)`, `isReversed()`.
