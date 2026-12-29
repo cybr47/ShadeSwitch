@@ -51,7 +51,9 @@
         "isShadeDisabled": "Z",
         "secQsUiDisplayModeInteractor": "Lcom/android/systemui/util/SecQsUiDisplayModeInteractor;",
         "onceOverSlide": "Z",
-        "overSlideAmount": "F"
+        "overSlideAmount": "F",
+        "composeRoot": "Lcom/android/systemui/samsung/quicksetting/view/SecQSPanelComposeRoot;",
+        "composeAdapter": "Lcom/android/systemui/samsung/quicksetting/SecQSPanelComposeAdapter;"
       },
       "methods": [
         {
@@ -73,6 +75,14 @@
         {
           "name": "handleTouch",
           "descriptor": "(Landroid/view/MotionEvent;)Z"
+        },
+        {
+          "name": "isReversed",
+          "descriptor": "()Z"
+        },
+        {
+          "name": "onPanelExpansionChanged",
+          "descriptor": "(Lcom/android/systemui/shade/ShadeExpansionChangeEvent;)V"
         }
       ]
     },
@@ -180,6 +190,176 @@
         "mMinVelocityPxPerSecond": "F"
       },
       "methods": []
+    },
+    "Lcom/android/systemui/qs/animator/PanelTransitionAnimator;": {
+      "fields": {
+        "qsRootView": "Lcom/android/systemui/qs/animator/QSAnimView;",
+        "shadeRootView": "Lcom/android/systemui/qs/animator/QSAnimView;",
+        "header": "Lcom/android/systemui/qs/animator/QSAnimView;",
+        "buttonContainer": "Lcom/android/systemui/qs/animator/QSAnimView;",
+        "clockDateContainer": "Lcom/android/systemui/qs/animator/QSAnimView;",
+        "plmn": "Lcom/android/systemui/qs/animator/QSAnimView;",
+        "panelTransitionState": "I",
+        "splitEnabled": "Z",
+        "qsButtonsContainer": "Landroid/view/View;",
+        "composeAdapter": "Lcom/android/systemui/samsung/quicksetting/SecQSPanelComposeAdapter;",
+        "secQsUiDisplayModeInteractor": "Lcom/android/systemui/util/SecQsUiDisplayModeInteractor;",
+        "secPanelSplitHelper$delegate": "Lkotlin/Lazy;"
+      },
+      "methods": [
+        {
+          "name": "slide",
+          "descriptor": "(FFLcom/android/systemui/shade/PanelSlideEventHandler$Direction;I)V"
+        },
+        {
+          "name": "onPanelTransitionStateChanged",
+          "descriptor": "(Lcom/android/systemui/shade/PanelTransitionStateChangeEvent;)V"
+        },
+        {
+          "name": "clearAnimationState",
+          "descriptor": "()V"
+        },
+        {
+          "name": "onPanelClosed$1",
+          "descriptor": "()V"
+        },
+        {
+          "name": "isThereNoView",
+          "descriptor": "()Z"
+        }
+      ]
+    },
+    "Lcom/android/systemui/qs/animator/SecQSImplAnimatorBase;": {
+      "fields": {
+        "mPanelSplitEnabled": "Z",
+        "mUserChanged": "Z"
+      },
+      "methods": []
+    },
+    "Lcom/android/systemui/qs/animator/QSAnimView;": {
+      "fields": {
+        "view": "Landroid/view/View;"
+      },
+      "methods": [
+        {
+          "name": "getView",
+          "descriptor": "()Landroid/view/View;"
+        }
+      ]
+    },
+    "Lcom/android/systemui/qs/animator/SecQSImplAnimatorManager;": {
+      "fields": {},
+      "methods": [
+        {
+          "name": "onPanelTransitionStateChanged",
+          "descriptor": "(Lcom/android/systemui/shade/PanelTransitionStateChangeEvent;)V"
+        }
+      ]
+    },
+    "Lcom/android/systemui/shade/SecNotificationsQSContainerController$panelTransitionStateListener$1;": {
+      "fields": {},
+      "methods": [
+        {
+          "name": "onPanelTransitionStateChanged",
+          "descriptor": "(Lcom/android/systemui/shade/PanelTransitionStateChangeEvent;)V"
+        }
+      ]
+    },
+    "Lcom/android/systemui/shade/PanelTransitionStateChangeEvent;": {
+      "fields": {
+        "state": "I",
+        "fraction": "F",
+        "enabled": "Z"
+      },
+      "methods": []
+    },
+    "Lcom/android/systemui/samsung/quicksetting/SecQSPanelComposeAdapter;": {
+      "fields": {
+        "_slideFraction": "Lkotlinx/coroutines/flow/StateFlowImpl;"
+      },
+      "methods": [
+        {
+          "name": "setSlideFraction",
+          "descriptor": "(F)V"
+        }
+      ]
+    },
+    "Lcom/android/systemui/statusbar/notification/row/ActivatableNotificationView;": {
+      "fields": {
+        "mBlurAlphaFromParent": "F",
+        "mDrawingAppearAnimation": "Z",
+        "mContentAlpha": "F"
+      },
+      "methods": [
+        {
+          "name": "setBlurAlphaFromParent",
+          "descriptor": "(F)V"
+        }
+      ]
+    },
+    "Lcom/android/systemui/shade/ShadeExpansionChangeEvent;": {
+      "fields": {
+        "fraction": "F",
+        "expanded": "Z",
+        "tracking": "Z"
+      },
+      "methods": []
+    },
+    "Lcom/android/systemui/samsung/quicksetting/ui/panel/QuickSettingSceneViewModel$isPresenting$1;": {
+      "fields": {},
+      "methods": [
+        {
+          "name": "invoke",
+          "descriptor": "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"
+        }
+      ]
+    },
+    "Lcom/android/systemui/media/colorfulwave/WaveSeekbar$frameCallback$1;": {
+      "fields": {
+        "this$0": "Lcom/android/systemui/media/colorfulwave/WaveSeekbar;"
+      },
+      "methods": [
+        {
+          "name": "doFrame",
+          "descriptor": "(J)V"
+        }
+      ]
+    },
+    "Lcom/android/systemui/samsung/quicksetting/ui/base/editable/EditableContainerKt$$ExternalSyntheticLambda5;": {
+      "fields": {},
+      "methods": [
+        {
+          "name": "invoke",
+          "descriptor": "(Ljava/lang/Object;)Ljava/lang/Object;"
+        }
+      ]
+    },
+    "Landroidx/compose/ui/platform/AndroidComposeView;": {
+      "fields": {},
+      "methods": [
+        {
+          "name": "measureAndLayout",
+          "descriptor": "(Z)V"
+        }
+      ]
+    },
+    "Lkotlin/Unit;": {
+      "fields": {
+        "INSTANCE": "Lkotlin/Unit;"
+      },
+      "methods": [],
+      "static_fields": [
+        "INSTANCE"
+      ]
+    },
+    "Lkotlinx/coroutines/flow/StateFlow;": {
+      "fields": {},
+      "methods": [
+        {
+          "name": "getValue",
+          "descriptor": "()Ljava/lang/Object;"
+        }
+      ]
     }
   }
 }

@@ -1,27 +1,34 @@
 package com.samsung.music.qs.lagfix;
 
 import android.os.Looper;
+import android.os.SystemClock;
+import android.os.Trace;
 import android.view.View;
-import android.view.ViewParent;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.WeakHashMap;
 import io.github.libxposed.api.XposedInterface;
 
-/** Applies GlassUI-style crossfade to native Samsung panels without spring
- * follow, inertia, elastic scaling, extra Choreographer work or stock visual
- * transforms. Samsung owns gesture progress, completion and panel state.
+/**
+ * Runs one shared swipe session for horizontal panel switching and draws it in place of Samsung's
+ * own transforms. Samsung keeps gesture progress, the release decision, timing and panel state.
  */
 final class HorizontalPanelTransitionHooks {
+    private static final long SAME_FRAME_MS = 16;
+
     private final SamsungMusicWavesHook module;
     private final HorizontalTransitionPanels panels;
     private final WeakHashMap<Object, HorizontalSwipeSession> sessions = new WeakHashMap<>();
     private final WeakHashMap<Object, HorizontalSwipeSession> adapterSessions = new WeakHashMap<>();
     private int activeSessionCount;
-    private boolean internalSlideFractionWrite;
-    private volatile boolean failed;
-    private int observedHorizontalFrames;
+    private boolean failed;
+    /** Null when scene retention is unavailable on this SystemUI. */
+    private QsSceneKeeper sceneKeeper;
+    /** The settle that just ran, so Samsung's immediate repeat of it can be skipped. */
+    private Object settledAnimator;
+    private int settledState;
+    private long settledAt;
     private final TransitionConstraintGate constraintGate = new TransitionConstraintGate();
     private int redundantConstraintCalls;
     private int reportedConstraintSessions;
@@ -61,6 +68,8 @@ final class HorizontalPanelTransitionHooks {
                         .setId("horizontal-notif-blur-alpha")
                         .intercept(hooks::interceptSetBlurAlphaFromParent));
             }
+            hooks.sceneKeeper = QsSceneKeeper.install(module, loader, hooks.panels, handles);
+            SwipeWindowOffsetHooks.install(module, loader, hooks::isQsPageDisplaced, handles);
             // Optional, firmware-specific optimization: a Samsung listener
             // posts a full ConstraintSet.clone/applyTo on EVERY fraction update
             // even though updateConstraints$1 does not consume the fraction.
@@ -120,89 +129,42 @@ final class HorizontalPanelTransitionHooks {
     }
 
     private Object interceptSlide(XposedInterface.Chain chain) throws Throwable {
-        if (failed || !mainThread()) {
-            return chain.proceed();
-        }
         Object animator = chain.getThisObject();
-        if (animator == null) {
+        if (failed || animator == null || !mainThread()) {
             return chain.proceed();
         }
-
         try {
-            Object direction = chain.getArg(2);
-            String directionName = panels.directionName(direction);
-            float overSlideX = ((Number) chain.getArg(1)).floatValue();
-            int transitionState = panels.getTransitionState(animator);
-
-            boolean activeHorizontal = directionName != null
-                    && overSlideX == 0.0f
-                    && transitionState == HorizontalTransitionMath.TRANSITION_STATE
-                    && panels.isSplitEnabled(animator)
-                    && !panels.isThereNoView(animator);
-
-            if (!activeHorizontal) {
-                // If an active horizontal swipe session just transitioned to a settled slide call
-                // (or overslide/vertical slide), restore all saved prior view properties first and
-                // let Samsung's native slide method handle the non-horizontal/settled branch.
-                HorizontalSwipeSession existing = sessions.get(animator);
-                if (existing != null && existing.isActive()) {
-                    endSession(animator, existing, transitionState, false);
-                }
-                return chain.proceed();
-            }
-
+            String direction = panels.directionName(chain.getArg(2));
             float fraction = ((Number) chain.getArg(0)).floatValue();
-            int stateToChange = ((Number) chain.getArg(3)).intValue();
-
+            float overSlideX = ((Number) chain.getArg(1)).floatValue();
+            int state = panels.getTransitionState(animator);
             HorizontalSwipeSession session = sessions.get(animator);
+
+            if (direction == null || overSlideX != 0.0f
+                    || state != HorizontalTransitionMath.TRANSITION_STATE
+                    || !panels.isSplitEnabled(animator) || panels.isThereNoView(animator)) {
+                if (session != null) endSession(animator, session, state, true);
+                return isRepeatOfSettle(animator, direction, overSlideX, state)
+                        ? null : chain.proceed();
+            }
+
             if (session == null) {
-                session = new HorizontalSwipeSession();
-                sessions.put(animator, session);
+                session = beginSession(animator);
+                if (session == null) return chain.proceed();
             }
-            if (!session.isActive()) {
-                session.begin();
-                if (activeSessionCount == 0) {
-                    constraintGate.start();
-                    redundantConstraintCalls = 0;
-                    fanoutGate.reset();
-                    redundantManagerFanouts = 0;
-                }
-                activeSessionCount++;
-                panels.bindSession(animator, session);
-                if (session.composeAdapter != null) {
-                    adapterSessions.put(session.composeAdapter, session);
-                }
-            }
-
-            if (session.qsRootView == null || session.shadeRootView == null) {
-                endSession(animator, session, transitionState, false);
-                return chain.proceed();
-            }
-
             float width = panels.resolvePanelWidth(session);
             if (width <= 0.0f) {
+                // Nothing to draw against. End the session too, or later events stay suppressed.
+                endSession(animator, session, state, true);
                 return chain.proceed();
             }
-
-            HorizontalTransitionMath.FrameTransform frame =
-                    HorizontalTransitionMath.FrameTransform.forSlide(
-                            transitionState,
-                            fraction,
-                            overSlideX,
-                            directionName,
-                            stateToChange,
-                            width,
-                            session.reversed);
-            if (!frame.activeHorizontal) {
-                return chain.proceed();
-            }
-
-            pinComposeSlideFractionOnce(session);
-            panels.prepareDrawables(session);
-            applyGlassFadeFrame(session, frame.qsShown, width);
-            if (observedHorizontalFrames++ < 3) {
-                module.note("Glass fade frame applied; fraction=" + fraction
-                        + " toQs=" + frame.movingToQs + " width=" + width);
+            Trace.beginSection("ShadeSwitch:frame");
+            try {
+                boolean toQs = HorizontalTransitionMath.isTransitionToQs(
+                        ((Number) chain.getArg(3)).intValue(), direction, session.reversed);
+                applyFrame(session, HorizontalTransitionMath.qsShownFraction(fraction, toQs), width);
+            } finally {
+                Trace.endSection();
             }
             return null;
         } catch (ReflectiveOperationException | RuntimeException error) {
@@ -211,40 +173,75 @@ final class HorizontalPanelTransitionHooks {
         }
     }
 
-    private void applyGlassFadeFrame(HorizontalSwipeSession session, float qsShown, float width)
-            throws ReflectiveOperationException {
-        if (!session.isActive() || width <= 0f) return;
+    /** Resolves everything the swipe needs once. Returns null when Samsung should draw it instead. */
+    private HorizontalSwipeSession beginSession(Object animator) throws ReflectiveOperationException {
+        Trace.beginSection("ShadeSwitch:start");
+        try {
+            HorizontalSwipeSession session = new HorizontalSwipeSession();
+            panels.bindSession(animator, session);
+            if (session.qsRootView == null || session.shadeRootView == null
+                    || panels.resolvePanelWidth(session) <= 0.0f) {
+                return null;
+            }
+            session.begin();
+            sessions.put(animator, session);
+            if (session.composeAdapter != null) adapterSessions.put(session.composeAdapter, session);
+            if (activeSessionCount++ == 0) {
+                constraintGate.start();
+                redundantConstraintCalls = 0;
+                fanoutGate.reset();
+                redundantManagerFanouts = 0;
+            }
+            if (sceneKeeper != null) sceneKeeper.onSwipeStarted();
+            pinSlideFraction(session);
+            panels.prepareDrawables(session);
+            return session;
+        } finally {
+            Trace.endSection();
+        }
+    }
+
+    private void applyFrame(HorizontalSwipeSession session, float qsShown, float width) {
         float qs = GlassFadeMath.clamp01(qsShown);
         float sign = session.reversed ? -1f : 1f;
         float qsX = sign * width * (1f - qs);
-        float notiX = -sign * width * qs;
+        float shadeX = -sign * width * qs;
         float qsAlpha = GlassFadeMath.alpha(qs);
-        float notificationAlpha = GlassFadeMath.alpha(1f - qs);
-        session.applyPageTransform(session.qsRootView, session.qsAnimView,
-                qsX, qsAlpha, true, panels);
-        session.applyPageTransform(session.shadeRootView, session.shadeAnimView,
-                notiX, notificationAlpha, true, panels);
-        if (!isDescendantOf(session.buttonView, session.shadeRootView)) {
-            session.applyPageTransform(session.buttonView, session.buttonAnimView,
-                    notiX, notificationAlpha, true, panels);
-        }
-        if (!isDescendantOf(session.clockDateView, session.shadeRootView)) {
-            session.applyPageTransform(session.clockDateView, session.clockDateAnimView,
-                    notiX, notificationAlpha, true, panels);
-        }
-        session.keepStationaryX(session.headerView, session.headerAnimView, panels);
-        session.keepStationaryX(session.plmnView, session.plmnAnimView, panels);
-        session.keepStationaryX(session.qsButtonsContainer, null, panels);
+        float shadeAlpha = GlassFadeMath.alpha(1f - qs);
+        session.frames++;
+        session.qsTranslationX = qsX;
+        session.applyPage(session.qsRootView, qsX, qsAlpha, panels);
+        session.applyPage(session.shadeRootView, shadeX, shadeAlpha, panels);
+        session.applyPage(session.buttonView, shadeX, shadeAlpha, panels);
+        session.applyPage(session.clockDateView, shadeX, shadeAlpha, panels);
+        session.keepStationary(session.headerView, panels);
+        session.keepStationary(session.plmnView, panels);
+        session.keepStationary(session.qsButtonsContainer, panels);
     }
 
-    private static boolean isDescendantOf(View child, View ancestor) {
-        if (child == null || ancestor == null || child == ancestor) return child == ancestor;
-        ViewParent current = child.getParent();
-        while (current instanceof View view) {
-            if (view == ancestor) return true;
-            current = view.getParent();
+    /**
+     * True once a swipe has drawn enough for Quick Settings to be measured, while the page is away
+     * from its resting place.
+     */
+    private boolean isQsPageDisplaced() {
+        if (failed || activeSessionCount <= 0 || !mainThread()) return false;
+        for (HorizontalSwipeSession session : sessions.values()) {
+            if (session.isActive() && session.frames > 3 && session.qsTranslationX != 0.0f) return true;
         }
         return false;
+    }
+
+    /**
+     * Samsung finishes a swipe twice in one call stack: the state change settles the views, then
+     * {@code slide()} writes the same fraction and clears the same views again. Skip only that repeat.
+     */
+    private boolean isRepeatOfSettle(Object animator, String direction, float overSlideX, int state)
+            throws ReflectiveOperationException {
+        Object settled = settledAnimator;
+        settledAnimator = null;
+        return settled == animator && direction != null && overSlideX == 0.0f && state == settledState
+                && SystemClock.uptimeMillis() - settledAt <= SAME_FRAME_MS
+                && panels.isKnownFullPanel(animator);
     }
 
     /**
@@ -301,18 +298,13 @@ final class HorizontalPanelTransitionHooks {
         return chain.proceed();
     }
 
+    /** Keeps the Quick Settings scene drawn in place while a swipe moves its outer view. */
     private Object interceptSetSlideFraction(XposedInterface.Chain chain) throws Throwable {
-        if (failed || !mainThread() || internalSlideFractionWrite) {
-            return chain.proceed();
-        }
-        Object adapter = chain.getThisObject();
-        HorizontalSwipeSession session = adapter != null ? adapterSessions.get(adapter) : null;
-        if (session != null && session.isActive()) {
-            float requested = ((Number) chain.getArg(0)).floatValue();
-            if (Math.abs(requested - HorizontalTransitionMath.COMPOSE_SLIDE_FRACTION_VISIBLE) > 0.0005f) {
-                if (!session.isComposeSlideFractionPinned()) {
-                    pinComposeSlideFractionOnce(session);
-                }
+        if (!failed && activeSessionCount > 0 && mainThread()) {
+            HorizontalSwipeSession session = adapterSessions.get(chain.getThisObject());
+            if (session != null && session.isActive() && session.isSlideFractionPinned()
+                    && ((Number) chain.getArg(0)).floatValue()
+                            != HorizontalTransitionMath.COMPOSE_SLIDE_FRACTION_VISIBLE) {
                 return null;
             }
         }
@@ -347,173 +339,147 @@ final class HorizontalPanelTransitionHooks {
     }
 
     private Object interceptStateChanged(XposedInterface.Chain chain) throws Throwable {
-        if (failed || !mainThread()) {
-            return chain.proceed();
-        }
         Object animator = chain.getThisObject();
-        HorizontalSwipeSession session = animator != null ? sessions.get(animator) : null;
-        if (session == null || !session.isActive()) {
-            // No horizontal swipe was active: leave ordinary shade/lockscreen transitions untouched.
+        HorizontalSwipeSession session = failed || animator == null || !mainThread()
+                ? null : sessions.get(animator);
+        if (session == null) {
+            // No horizontal swipe: leave ordinary shade and lockscreen transitions untouched.
             return chain.proceed();
         }
 
-        int newState;
-        float eventFraction;
+        int state;
+        boolean settled;
+        boolean cancelled;
         try {
             Object event = chain.getArg(0);
-            newState = panels.getEventState(event);
-            eventFraction = panels.getEventFraction(event);
+            state = panels.getEventState(event);
+            boolean enabled = panels.isEventSplitEnabled(event);
+            if (state == HorizontalTransitionMath.TRANSITION_STATE && enabled) {
+                // Sent on every drag frame. Samsung would toggle button and clock visibility and
+                // could clear the animation before the panel has settled.
+                return null;
+            }
+            settled = enabled && (state == HorizontalTransitionMath.QS_STATE
+                    || state == HorizontalTransitionMath.SHADE_STATE);
+            // Back at the starting page the fraction is 0, and Samsung then skips clearing.
+            cancelled = panels.getEventFraction(event) < 1.0f;
         } catch (ReflectiveOperationException | RuntimeException error) {
             fail(error);
             return chain.proceed();
         }
 
-        if (newState == HorizontalTransitionMath.TRANSITION_STATE) {
-            // SecPanelSplitHelper.setDraggedFraction fires onPanelTransitionStateChanged(TRANSITION_STATE)
-            // on every drag frame. Skip redundant per-frame state-change handling while the horizontal
-            // session is active so stock PanelTransitionAnimator does not churn button/clock visibility
-            // or prematurely call clearAnimationState() before updateState(stateToChange) runs.
-            return null;
-        }
-
-        // An active horizontal swipe is settling to QS_STATE (0), SHADE_STATE (1), or COMBINED_STATE (3).
-        // First restore the exact saved prior values on all touched views (including ancestors and
-        // ComposeView children), then run native onPanelTransitionStateChanged.
-        Object composeAdapter = session.composeAdapter;
-        Object slideFractionFlow = session.slideFractionFlow;
-        Object splitHelper = session.splitHelper;
+        Trace.beginSection("ShadeSwitch:settle");
         try {
-            endSession(animator, session, newState, false);
-        } catch (ReflectiveOperationException | RuntimeException error) {
-            fail(error);
-        }
-
-        Object result = chain.proceed();
-
-        if (!failed && (newState == HorizontalTransitionMath.QS_STATE
-                || newState == HorizontalTransitionMath.SHADE_STATE)) {
             try {
-                // When a horizontal swipe cancels/reverses back to the starting page, eventFraction
-                // is 0.0f and stock onPanelTransitionStateChanged skips clearAnimationState().
-                if (eventFraction < 1.0f && !panels.isUserChanged(animator)) {
-                    panels.invokeClearAnimationState(animator);
-                    panels.invokeUpdatePanelVisibility(splitHelper);
+                if (sceneKeeper != null) {
+                    if (settled) sceneKeeper.onSettled(session.splitHelper, state);
+                    else sceneKeeper.release();
                 }
-                writeComposeSlideFractionInternal(
-                        composeAdapter,
-                        slideFractionFlow,
-                        HorizontalTransitionMath.settledSlideFraction(newState));
+                if (settled) settlePages(session, state);
+                endSession(animator, session, state, !settled);
+            } catch (ReflectiveOperationException | RuntimeException error) {
+                fail(error);
+            }
+            Object result = chain.proceed();
+            if (settled && !failed) {
+                try {
+                    if (cancelled && !panels.isUserChanged(animator)) {
+                        panels.invokeClearAnimationState(animator);
+                    }
+                    panels.writeSlideFraction(session.composeAdapter,
+                            HorizontalTransitionMath.settledSlideFraction(state));
+                    settledAnimator = animator;
+                    settledState = state;
+                    settledAt = SystemClock.uptimeMillis();
+                } catch (ReflectiveOperationException | RuntimeException error) {
+                    fail(error);
+                }
+            }
+            return result;
+        } finally {
+            Trace.endSection();
+        }
+    }
+
+    /** The opacities Samsung's clearAnimationState() sets for each settled panel. */
+    private void settlePages(HorizontalSwipeSession session, int state) {
+        float shade = state == HorizontalTransitionMath.SHADE_STATE ? 1.0f : 0.0f;
+        session.settleAt(session.qsRootView, 1.0f - shade, panels);
+        session.settleAt(session.shadeRootView, shade, panels);
+        session.settleAt(session.buttonView, 1.0f, panels);
+        session.settleAt(session.clockDateView, shade, panels);
+    }
+
+    /** Samsung clears its panel animation, for example because the shade is closing. */
+    private Object interceptClearAnimationState(XposedInterface.Chain chain) throws Throwable {
+        Object animator = chain.getThisObject();
+        HorizontalSwipeSession session = failed || animator == null || !mainThread()
+                ? null : sessions.get(animator);
+        if (session != null) {
+            try {
+                endSession(animator, session, panels.getTransitionState(animator), true);
             } catch (ReflectiveOperationException | RuntimeException error) {
                 fail(error);
             }
         }
-        return result;
-    }
-
-    private Object interceptClearAnimationState(XposedInterface.Chain chain) throws Throwable {
-        if (failed || !mainThread()) {
-            return chain.proceed();
-        }
-        Object animator = chain.getThisObject();
-        HorizontalSwipeSession session = animator != null ? sessions.get(animator) : null;
-        if (session == null || !session.isActive()) {
-            // No horizontal swipe was active: do not touch views during ordinary shade animations.
-            return chain.proceed();
-        }
-
-        try {
-            int state = panels.getTransitionState(animator);
-            endSession(animator, session, state, true);
-        } catch (ReflectiveOperationException | RuntimeException error) {
-            fail(error);
-        }
         return chain.proceed();
     }
 
-    private void pinComposeSlideFractionOnce(HorizontalSwipeSession session)
-            throws ReflectiveOperationException {
-        if (session.isComposeSlideFractionPinned()) {
-            return;
-        }
-        Float prior = panels.readComposeSlideFraction(session.slideFractionFlow);
-        session.markComposeSlideFractionPinned(prior);
-        writeComposeSlideFractionInternal(
-                session.composeAdapter,
-                session.slideFractionFlow,
+    private void pinSlideFraction(HorizontalSwipeSession session) throws ReflectiveOperationException {
+        if (session.composeAdapter == null) return;
+        Float prior = panels.readSlideFraction(session);
+        panels.writeSlideFraction(session.composeAdapter,
                 HorizontalTransitionMath.COMPOSE_SLIDE_FRACTION_VISIBLE);
+        session.markSlideFractionPinned(prior);
     }
 
-    private void writeComposeSlideFractionInternal(
-            Object composeAdapter, Object slideFractionFlow, float targetFraction)
-            throws ReflectiveOperationException {
-        internalSlideFractionWrite = true;
-        try {
-            panels.writeComposeSlideFractionIfNeeded(composeAdapter, slideFractionFlow, targetFraction);
-        } finally {
-            internalSlideFractionWrite = false;
-        }
-    }
-
-    private void endSession(
-            Object animator,
-            HorizontalSwipeSession session,
-            int transitionState,
-            boolean restoreComposeSlideFraction)
-            throws ReflectiveOperationException {
-        Float priorSlideFraction = session.getSavedComposeSlideFraction();
-        Object composeAdapter = session.composeAdapter;
-        Object slideFractionFlow = session.slideFractionFlow;
-
-        if (session.isActive() && activeSessionCount > 0) {
-            activeSessionCount--;
-        }
-        if (activeSessionCount == 0 && redundantConstraintCalls > 0
-                && reportedConstraintSessions < 3) {
-            reportedConstraintSessions++;
-            module.note("Native constraint coalescer: skipped "
-                    + redundantConstraintCalls + " redundant rebuild requests"
-                    + " during horizontal gesture");
-        }
-        if (activeSessionCount == 0 && redundantManagerFanouts > 0
-                && reportedManagerSessions < 3) {
-            reportedManagerSessions++;
-            module.note("Native QS animator fan-out coalescer: skipped "
-                    + redundantManagerFanouts
-                    + " redundant transient state notifications");
-        }
-        session.restoreAndEnd(panels);
+    /** Restores the touched views. Safe to call for a session that has already ended. */
+    private void endSession(Object animator, HorizontalSwipeSession session, int state,
+            boolean restoreSlideFraction) throws ReflectiveOperationException {
+        if (!session.isActive()) return;
+        Float fraction = restoreSlideFraction ? session.slideFractionAfterEnd(state) : null;
         sessions.remove(animator);
-        if (composeAdapter != null) {
-            adapterSessions.remove(composeAdapter);
-        }
+        if (session.composeAdapter != null) adapterSessions.remove(session.composeAdapter);
+        if (--activeSessionCount == 0) reportCoalescing();
+        session.restoreAndEnd(panels);
+        if (fraction != null) panels.writeSlideFraction(session.composeAdapter, fraction);
+    }
 
-        if (restoreComposeSlideFraction && composeAdapter != null) {
-            float target = (transitionState == HorizontalTransitionMath.QS_STATE
-                    || transitionState == HorizontalTransitionMath.SHADE_STATE)
-                    ? HorizontalTransitionMath.settledSlideFraction(transitionState)
-                    : (priorSlideFraction != null
-                            ? priorSlideFraction
-                            : HorizontalTransitionMath.COMPOSE_SLIDE_FRACTION_VISIBLE);
-            writeComposeSlideFractionInternal(composeAdapter, slideFractionFlow, target);
+    private void reportCoalescing() {
+        if (redundantConstraintCalls > 0 && reportedConstraintSessions < 3) {
+            reportedConstraintSessions++;
+            module.note("Native constraint coalescer: skipped " + redundantConstraintCalls
+                    + " redundant rebuild requests during horizontal gesture");
+        }
+        if (redundantManagerFanouts > 0 && reportedManagerSessions < 3) {
+            reportedManagerSessions++;
+            module.note("Native QS animator fan-out coalescer: skipped " + redundantManagerFanouts
+                    + " redundant transient state notifications");
         }
     }
 
     private void fail(Throwable error) {
-        if (!failed) {
-            failed = true;
-            activeSessionCount = 0;
-            for (HorizontalSwipeSession session : sessions.values()) {
-                if (session != null && session.isActive()) {
-                    try {
-                        session.restoreAndEnd(panels);
-                    } catch (Throwable ignored) {
-                    }
-                }
+        if (failed) return;
+        failed = true;
+        activeSessionCount = 0;
+        for (HorizontalSwipeSession session : new ArrayList<>(sessions.values())) {
+            Float fraction = session.slideFractionAfterEnd(HorizontalTransitionMath.TRANSITION_STATE);
+            try {
+                session.restoreAndEnd(panels);
+            } catch (Throwable ignored) {
+                // Keep going: the fraction below matters even if a view could not be restored.
             }
-            sessions.clear();
-            adapterSessions.clear();
-            module.warn("Horizontal panel transition hooks disabled until SystemUI restarts: unexpected contract failure", error);
+            try {
+                if (fraction != null) panels.writeSlideFraction(session.composeAdapter, fraction);
+            } catch (Throwable ignored) {
+                // Samsung writes the fraction again on its next slide() call.
+            }
         }
+        sessions.clear();
+        adapterSessions.clear();
+        if (sceneKeeper != null) sceneKeeper.shutDown(null);
+        module.warn("Horizontal panel transition hooks disabled until SystemUI restarts:"
+                + " unexpected contract failure", error);
     }
 
     private static boolean mainThread() {

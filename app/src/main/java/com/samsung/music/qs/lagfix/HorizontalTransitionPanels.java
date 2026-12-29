@@ -20,14 +20,7 @@ final class HorizontalTransitionPanels implements HorizontalSwipeSession.Propert
 
     private final Method isThereNoView;
     private final Method animViewGetView;
-    private final Method animViewSetAlpha;
-    private final Method animViewSetTranslationX;
-    private final Method animViewSetTranslationY;
-    private final Method animViewSetScaleX;
-    private final Method animViewSetScaleY;
-    private final Method animViewSetVisibility;
     private final Method helperIsReversed;
-    private final Method helperUpdatePanelVisibility;
     private final Method lazyGetValue;
     private final Method stateFlowGetValue;
 
@@ -45,11 +38,11 @@ final class HorizontalTransitionPanels implements HorizontalSwipeSession.Propert
     private final Field composeAdapter;
     private final Field secPanelSplitHelperLazy;
 
+    private final Field displayMode;
+    private final Method popOverEnabled;
     private final Field animViewField;
     private final Field adapterSlideFractionFlow;
 
-    private final Field helperEnabled;
-    private final Field helperCurrentState;
     private final Field helperPanelRootView;
     private final Field helperComposeAdapter;
 
@@ -93,15 +86,8 @@ final class HorizontalTransitionPanels implements HorizontalSwipeSession.Propert
 
         isThereNoView = method(animatorType, "isThereNoView");
         animViewGetView = method(animViewType, "getView");
-        animViewSetAlpha = method(animViewType, "setAlpha", float.class);
-        animViewSetTranslationX = method(animViewType, "setTranslationX", float.class);
-        animViewSetTranslationY = method(animViewType, "setTranslationY", float.class);
-        animViewSetScaleX = method(animViewType, "setScaleX", float.class);
-        animViewSetScaleY = method(animViewType, "setScaleY", float.class);
-        animViewSetVisibility = method(animViewType, "setVisibility", int.class);
 
         helperIsReversed = method(helperType, "isReversed");
-        helperUpdatePanelVisibility = method(helperType, "updatePanelVisibility");
         lazyGetValue = method(lazyType, "getValue");
         stateFlowGetValue = method(stateFlowType, "getValue");
 
@@ -119,11 +105,12 @@ final class HorizontalTransitionPanels implements HorizontalSwipeSession.Propert
         composeAdapter = field(animatorType, "composeAdapter");
         secPanelSplitHelperLazy = field(animatorType, "secPanelSplitHelper$delegate");
 
+        displayMode = optionalField(animatorType, "secQsUiDisplayModeInteractor", null);
+        popOverEnabled = displayMode == null
+                ? null : optionalMethod(displayMode.getType(), "isPopOverEnabled");
         animViewField = field(animViewType, "view");
         adapterSlideFractionFlow = field(composeAdapterType, "_slideFraction");
 
-        helperEnabled = field(helperType, "enabled");
-        helperCurrentState = field(helperType, "currentState");
         helperPanelRootView = field(helperType, "panelRootView");
         helperComposeAdapter = field(helperType, "composeAdapter");
 
@@ -146,14 +133,6 @@ final class HorizontalTransitionPanels implements HorizontalSwipeSession.Propert
         leftDirection = field(directionType, "LEFT").get(null);
         rightDirection = field(directionType, "RIGHT").get(null);
         composeViewType = optionalClass("androidx.compose.ui.platform.ComposeView", loader);
-    }
-
-    boolean isLeft(Object direction) {
-        return direction != null && direction == leftDirection;
-    }
-
-    boolean isRight(Object direction) {
-        return direction != null && direction == rightDirection;
     }
 
     String directionName(Object direction) {
@@ -192,10 +171,6 @@ final class HorizontalTransitionPanels implements HorizontalSwipeSession.Propert
 
     boolean isEventSplitEnabled(Object event) throws IllegalAccessException {
         return eventEnabled.getBoolean(event);
-    }
-
-    Object getComposeAdapter(Object animator) throws IllegalAccessException {
-        return composeAdapter.get(animator);
     }
 
     boolean isDrawingAppearAnimation(Object notificationView) {
@@ -248,20 +223,25 @@ final class HorizontalTransitionPanels implements HorizontalSwipeSession.Propert
         session.panelRootView = helper != null ? (View) helperPanelRootView.get(helper) : null;
         session.reversed = helper != null && (boolean) helperIsReversed.invoke(helper);
 
-        session.qsAnimView = qsRootView.get(animator);
-        session.shadeAnimView = shadeRootView.get(animator);
-        session.buttonAnimView = buttonContainer.get(animator);
-        session.clockDateAnimView = clockDateContainer.get(animator);
-        session.headerAnimView = header.get(animator);
-        session.plmnAnimView = plmn.get(animator);
-
-        session.qsRootView = unwrapAnimView(session.qsAnimView);
-        session.shadeRootView = unwrapAnimView(session.shadeAnimView);
-        session.buttonView = unwrapAnimView(session.buttonAnimView);
-        session.clockDateView = unwrapAnimView(session.clockDateAnimView);
-        session.headerView = unwrapAnimView(session.headerAnimView);
-        session.plmnView = unwrapAnimView(session.plmnAnimView);
+        session.qsRootView = unwrapAnimView(qsRootView.get(animator));
+        session.shadeRootView = unwrapAnimView(shadeRootView.get(animator));
+        session.buttonView = outside(unwrapAnimView(buttonContainer.get(animator)), session.shadeRootView);
+        session.clockDateView =
+                outside(unwrapAnimView(clockDateContainer.get(animator)), session.shadeRootView);
+        session.headerView = unwrapAnimView(header.get(animator));
+        session.plmnView = unwrapAnimView(plmn.get(animator));
         session.qsButtonsContainer = (View) qsButtonsContainer.get(animator);
+    }
+
+    /** Returns null when {@code ancestor} already carries the view, so it is not moved twice. */
+    private static View outside(View view, View ancestor) {
+        if (view == null || view == ancestor) return null;
+        ViewParent parent = view.getParent();
+        while (parent instanceof View parentView) {
+            if (parentView == ancestor) return null;
+            parent = parentView.getParent();
+        }
+        return view;
     }
 
     private View unwrapAnimView(Object animView) throws ReflectiveOperationException {
@@ -301,50 +281,44 @@ final class HorizontalTransitionPanels implements HorizontalSwipeSession.Propert
         return (float) Math.max(width, 0);
     }
 
-    Float readComposeSlideFraction(Object slideFractionFlow) throws ReflectiveOperationException {
-        if (slideFractionFlow == null) {
-            return null;
-        }
+    Float readSlideFraction(Object adapter) throws ReflectiveOperationException {
+        return adapter == null ? null : readFlow(adapterSlideFractionFlow.get(adapter));
+    }
+
+    private Float readFlow(Object slideFractionFlow) throws ReflectiveOperationException {
+        if (slideFractionFlow == null) return null;
         Object value = stateFlowGetValue.invoke(slideFractionFlow);
         return value instanceof Number number ? number.floatValue() : null;
     }
 
-    void writeComposeSlideFractionIfNeeded(
-            Object adapter, Object slideFractionFlow, float targetFraction)
-            throws ReflectiveOperationException {
-        if (adapter == null) {
-            return;
-        }
-        Float current = readComposeSlideFraction(slideFractionFlow);
-        if (current != null && Math.abs(current - targetFraction) < 0.0005f) {
-            return;
-        }
-        setSlideFraction.invoke(adapter, targetFraction);
+    Float readSlideFraction(HorizontalSwipeSession session) throws ReflectiveOperationException {
+        return readFlow(session.slideFractionFlow);
+    }
+
+    void writeSlideFraction(Object adapter, float fraction) throws ReflectiveOperationException {
+        if (adapter == null) return;
+        Float current = readSlideFraction(adapter);
+        if (current == null || current != fraction) setSlideFraction.invoke(adapter, fraction);
+    }
+
+    /** True only when it is certain; Samsung settles its pop-over layout differently. */
+    boolean isKnownFullPanel(Object animator) throws ReflectiveOperationException {
+        return popOverEnabled != null && !(boolean) popOverEnabled.invoke(displayMode.get(animator));
     }
 
     void invokeClearAnimationState(Object animator) throws ReflectiveOperationException {
         clearAnimationState.invoke(animator);
     }
 
-    void invokeUpdatePanelVisibility(Object splitHelper) throws ReflectiveOperationException {
-        if (splitHelper != null) {
-            helperUpdatePanelVisibility.invoke(splitHelper);
-        }
-    }
-
     /**
      * Ensures ancestor views up to {@code stopBefore} and {@code ComposeView} children inside
      * {@code qsRootView} are drawable, saving their exact prior values in {@code session} before
-     * modifying any property.
+     * modifying any property. Called once per swipe.
      */
     void prepareDrawables(HorizontalSwipeSession session) {
-        if (session.drawablesPrepared) {
-            return;
-        }
         ensureAncestorsDrawable(session, session.qsRootView, session.panelRootView);
         ensureComposeChildrenDrawable(session, session.qsRootView);
         ensureAncestorsDrawable(session, session.shadeRootView, session.panelRootView);
-        session.drawablesPrepared = true;
     }
 
     private void ensureAncestorsDrawable(
@@ -385,20 +359,16 @@ final class HorizontalTransitionPanels implements HorizontalSwipeSession.Propert
         }
     }
 
+    // Direct View calls. Samsung's QSAnimView setters do the same, but also capture a stack trace and
+    // format a timestamp for a debug dump each time an opacity crosses 0, 0.5 or 1.
+
     @Override
     public int getVisibility(View target) {
         return target.getVisibility();
     }
 
     @Override
-    public void setVisibility(View target, Object animWrapper, int visibility) {
-        if (animWrapper != null) {
-            try {
-                animViewSetVisibility.invoke(animWrapper, visibility);
-                return;
-            } catch (Throwable ignored) {
-            }
-        }
+    public void setVisibility(View target, int visibility) {
         target.setVisibility(visibility);
     }
 
@@ -408,14 +378,7 @@ final class HorizontalTransitionPanels implements HorizontalSwipeSession.Propert
     }
 
     @Override
-    public void setAlpha(View target, Object animWrapper, float alpha) {
-        if (animWrapper != null) {
-            try {
-                animViewSetAlpha.invoke(animWrapper, alpha);
-                return;
-            } catch (Throwable ignored) {
-            }
-        }
+    public void setAlpha(View target, float alpha) {
         target.setAlpha(alpha);
     }
 
@@ -425,69 +388,11 @@ final class HorizontalTransitionPanels implements HorizontalSwipeSession.Propert
     }
 
     @Override
-    public void setTranslationX(View target, Object animWrapper, float translationX) {
-        if (animWrapper != null) {
-            try {
-                animViewSetTranslationX.invoke(animWrapper, translationX);
-                return;
-            } catch (Throwable ignored) {
-            }
-        }
+    public void setTranslationX(View target, float translationX) {
         target.setTranslationX(translationX);
     }
 
-    @Override
-    public float getTranslationY(View target) {
-        return target.getTranslationY();
-    }
-
-    @Override
-    public void setTranslationY(View target, Object animWrapper, float translationY) {
-        if (animWrapper != null) {
-            try {
-                animViewSetTranslationY.invoke(animWrapper, translationY);
-                return;
-            } catch (Throwable ignored) {
-            }
-        }
-        target.setTranslationY(translationY);
-    }
-
-    @Override
-    public float getScaleX(View target) {
-        return target.getScaleX();
-    }
-
-    @Override
-    public void setScaleX(View target, Object animWrapper, float scaleX) {
-        if (animWrapper != null) {
-            try {
-                animViewSetScaleX.invoke(animWrapper, scaleX);
-                return;
-            } catch (Throwable ignored) {
-            }
-        }
-        target.setScaleX(scaleX);
-    }
-
-    @Override
-    public float getScaleY(View target) {
-        return target.getScaleY();
-    }
-
-    @Override
-    public void setScaleY(View target, Object animWrapper, float scaleY) {
-        if (animWrapper != null) {
-            try {
-                animViewSetScaleY.invoke(animWrapper, scaleY);
-                return;
-            } catch (Throwable ignored) {
-            }
-        }
-        target.setScaleY(scaleY);
-    }
-
-    private static Class<?> optionalClass(String name, ClassLoader loader) {
+    static Class<?> optionalClass(String name, ClassLoader loader) {
         try {
             return Class.forName(name, false, loader);
         } catch (ClassNotFoundException ignored) {
@@ -495,7 +400,7 @@ final class HorizontalTransitionPanels implements HorizontalSwipeSession.Propert
         }
     }
 
-    private static Field field(Class<?> type, String name) throws NoSuchFieldException {
+    static Field field(Class<?> type, String name) throws NoSuchFieldException {
         Field value = type.getDeclaredField(name);
         value.setAccessible(true);
         return value;
@@ -507,20 +412,20 @@ final class HorizontalTransitionPanels implements HorizontalSwipeSession.Propert
         }
         try {
             Field value = field(type, name);
-            return value.getType() == expectedType ? value : null;
+            return expectedType == null || value.getType() == expectedType ? value : null;
         } catch (NoSuchFieldException | SecurityException ignored) {
             return null;
         }
     }
 
-    private static Method method(Class<?> type, String name, Class<?>... args)
+    static Method method(Class<?> type, String name, Class<?>... args)
             throws NoSuchMethodException {
         Method value = type.getDeclaredMethod(name, args);
         value.setAccessible(true);
         return value;
     }
 
-    private static Method optionalMethod(Class<?> type, String name, Class<?>... args) {
+    static Method optionalMethod(Class<?> type, String name, Class<?>... args) {
         try {
             return method(type, name, args);
         } catch (NoSuchMethodException ignored) {

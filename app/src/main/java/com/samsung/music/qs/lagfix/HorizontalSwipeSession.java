@@ -6,105 +6,72 @@ import java.util.IdentityHashMap;
 import java.util.List;
 
 /**
- * Tracks an active horizontal panel-transition gesture on a {@code PanelTransitionAnimator}
- * instance, caching resolved per-instance references and recording the exact prior properties of
- * every view (including ancestor containers and Compose children) before any horizontal swipe
- * mutation occurs.
- *
- * <p>When no {@code HorizontalSwipeSession} is active, ordinary vertical shade animations,
- * lockscreen transitions, and non-horizontal state changes run completely untouched. When an active
- * horizontal swipe ends (via completion, cancellation/reversal, or panel close), all modified views
- * are restored to their actual prior values before native settlement runs.
+ * One horizontal panel swipe: the views it moves, resolved once, and the properties those views had
+ * before it touched them. While no session is active the module leaves every view alone.
  */
 final class HorizontalSwipeSession {
-    /**
-     * Abstraction over a view's transform and visibility properties so the exact save-before-mutate
-     * and restore lifecycle can be verified in pure JUnit tests as well as on Android {@link View}s.
-     */
+    /** Keeps the save, change and restore lifecycle testable without Android views. */
     interface PropertyAccess<T> {
         int getVisibility(T target);
-        void setVisibility(T target, Object animWrapper, int visibility);
-
+        void setVisibility(T target, int visibility);
         float getAlpha(T target);
-        void setAlpha(T target, Object animWrapper, float alpha);
-
+        void setAlpha(T target, float alpha);
         float getTranslationX(T target);
-        void setTranslationX(T target, Object animWrapper, float translationX);
-
-        float getTranslationY(T target);
-        void setTranslationY(T target, Object animWrapper, float translationY);
-
-        float getScaleX(T target);
-        void setScaleX(T target, Object animWrapper, float scaleX);
-
-        float getScaleY(T target);
-        void setScaleY(T target, Object animWrapper, float scaleY);
+        void setTranslationX(T target, float translationX);
     }
 
-    static final class SavedPropertyState<T> {
+    private static final class SavedState<T> {
         final T target;
-        final Object animWrapper;
         final int visibility;
-        final float alpha;
-        final float translationX;
-        final float translationY;
-        final float scaleX;
-        final float scaleY;
+        float alpha;
+        float translationX;
 
-        SavedPropertyState(T target, Object animWrapper, PropertyAccess<T> access) {
+        SavedState(T target, PropertyAccess<T> access) {
             this.target = target;
-            this.animWrapper = animWrapper;
-            this.visibility = access.getVisibility(target);
-            this.alpha = access.getAlpha(target);
-            this.translationX = access.getTranslationX(target);
-            this.translationY = access.getTranslationY(target);
-            this.scaleX = access.getScaleX(target);
-            this.scaleY = access.getScaleY(target);
+            visibility = access.getVisibility(target);
+            alpha = access.getAlpha(target);
+            translationX = access.getTranslationX(target);
         }
 
         void restore(PropertyAccess<T> access) {
-            access.setVisibility(target, animWrapper, visibility);
-            access.setAlpha(target, animWrapper, alpha);
-            access.setTranslationX(target, animWrapper, translationX);
-            access.setTranslationY(target, animWrapper, translationY);
-            access.setScaleX(target, animWrapper, scaleX);
-            access.setScaleY(target, animWrapper, scaleY);
+            if (access.getVisibility(target) != visibility) access.setVisibility(target, visibility);
+            if (access.getAlpha(target) != alpha) access.setAlpha(target, alpha);
+            if (access.getTranslationX(target) != translationX) {
+                access.setTranslationX(target, translationX);
+            }
         }
     }
 
-    private final IdentityHashMap<Object, SavedPropertyState<?>> savedByTarget = new IdentityHashMap<>();
-    private final List<SavedPropertyState<?>> savedInOrder = new ArrayList<>();
-
+    private final IdentityHashMap<Object, SavedState<?>> savedByTarget = new IdentityHashMap<>();
+    private final List<SavedState<?>> savedInOrder = new ArrayList<>();
     private boolean active;
-    private boolean composeSlideFractionPinned;
-    private Float savedComposeSlideFraction;
+    private boolean slideFractionPinned;
+    private Float priorSlideFraction;
 
-    // Cached per-animator instance references resolved once when the horizontal swipe begins.
+    // Resolved once per swipe by HorizontalTransitionPanels.bindSession.
     Object splitHelper;
     Object composeAdapter;
     Object slideFractionFlow;
     View panelRootView;
-    Object qsAnimView;
-    Object shadeAnimView;
-    Object buttonAnimView;
-    Object clockDateAnimView;
-    Object headerAnimView;
-    Object plmnAnimView;
     View qsRootView;
     View shadeRootView;
+    /** Null when the view sits inside the notification list and therefore already moves with it. */
     View buttonView;
     View clockDateView;
     View headerView;
     View plmnView;
     View qsButtonsContainer;
     boolean reversed;
-    boolean drawablesPrepared;
+    /** Frames drawn so far, and where the Quick Settings page is right now. */
+    int frames;
+    float qsTranslationX;
 
     void begin() {
         active = true;
-        composeSlideFractionPinned = false;
-        savedComposeSlideFraction = null;
-        drawablesPrepared = false;
+        slideFractionPinned = false;
+        priorSlideFraction = null;
+        frames = 0;
+        qsTranslationX = 0.0f;
         savedByTarget.clear();
         savedInOrder.clear();
     }
@@ -113,118 +80,93 @@ final class HorizontalSwipeSession {
         return active;
     }
 
-    boolean isComposeSlideFractionPinned() {
-        return composeSlideFractionPinned;
+    boolean isSlideFractionPinned() {
+        return slideFractionPinned;
     }
 
-    void markComposeSlideFractionPinned(Float priorSlideFraction) {
-        if (!composeSlideFractionPinned) {
-            savedComposeSlideFraction = priorSlideFraction;
-            composeSlideFractionPinned = true;
-        }
-    }
-
-    Float getSavedComposeSlideFraction() {
-        return savedComposeSlideFraction;
-    }
-
-    int savedViewCount() {
-        return savedInOrder.size();
-    }
-
-    <T> void saveIfAbsent(T target, Object animWrapper, PropertyAccess<T> access) {
-        if (target == null || !active || savedByTarget.containsKey(target)) {
-            return;
-        }
-        SavedPropertyState<T> snapshot = new SavedPropertyState<>(target, animWrapper, access);
-        savedByTarget.put(target, snapshot);
-        savedInOrder.add(snapshot);
+    void markSlideFractionPinned(Float prior) {
+        if (slideFractionPinned) return;
+        priorSlideFraction = prior;
+        slideFractionPinned = true;
     }
 
     /**
-     * Ensures an ancestor or Compose child target is drawable ({@code visibility == View.VISIBLE},
-     * {@code alpha == 1.0f}, {@code translationX == 0.0f}), saving its prior state first ONLY if a
-     * property actually needs to be modified.
+     * The Compose fraction to leave behind: the settled value when Samsung has reached a panel,
+     * otherwise whatever it was before this swipe pinned it. Null when it was never pinned.
      */
+    Float slideFractionAfterEnd(int panelState) {
+        if (!slideFractionPinned) return null;
+        if (panelState == HorizontalTransitionMath.QS_STATE
+                || panelState == HorizontalTransitionMath.SHADE_STATE) {
+            return HorizontalTransitionMath.settledSlideFraction(panelState);
+        }
+        return priorSlideFraction == null
+                ? HorizontalTransitionMath.COMPOSE_SLIDE_FRACTION_VISIBLE
+                : HorizontalTransitionMath.clamp01(priorSlideFraction);
+    }
+
+    private <T> SavedState<T> saveIfAbsent(T target, PropertyAccess<T> access) {
+        @SuppressWarnings("unchecked")
+        SavedState<T> saved = (SavedState<T>) savedByTarget.get(target);
+        if (saved == null) {
+            saved = new SavedState<>(target, access);
+            savedByTarget.put(target, saved);
+            savedInOrder.add(saved);
+        }
+        return saved;
+    }
+
+    /** Makes a container drawable in place, recording its state only if something has to change. */
     <T> void ensureDrawable(T target, PropertyAccess<T> access) {
-        if (target == null || !active) {
-            return;
-        }
-        int vis = access.getVisibility(target);
-        float alpha = access.getAlpha(target);
-        float tx = access.getTranslationX(target);
-        if (vis == View.VISIBLE && alpha == 1.0f && tx == 0.0f) {
-            return;
-        }
-        saveIfAbsent(target, null, access);
-        if (vis != View.VISIBLE) {
-            access.setVisibility(target, null, View.VISIBLE);
-        }
-        if (alpha != 1.0f) {
-            access.setAlpha(target, null, 1.0f);
-        }
-        if (tx != 0.0f) {
-            access.setTranslationX(target, null, 0.0f);
-        }
+        if (target == null || !active) return;
+        boolean hidden = access.getVisibility(target) != View.VISIBLE;
+        boolean faded = access.getAlpha(target) != 1.0f;
+        boolean moved = access.getTranslationX(target) != 0.0f;
+        if (!hidden && !faded && !moved) return;
+        saveIfAbsent(target, access);
+        if (hidden) access.setVisibility(target, View.VISIBLE);
+        if (faded) access.setAlpha(target, 1.0f);
+        if (moved) access.setTranslationX(target, 0.0f);
+    }
+
+    /** Places one page view for this frame. */
+    <T> void applyPage(T target, float translationX, float alpha, PropertyAccess<T> access) {
+        if (target == null || !active) return;
+        saveIfAbsent(target, access);
+        if (access.getVisibility(target) != View.VISIBLE) access.setVisibility(target, View.VISIBLE);
+        if (access.getTranslationX(target) != translationX) access.setTranslationX(target, translationX);
+        if (access.getAlpha(target) != alpha) access.setAlpha(target, alpha);
+    }
+
+    /** Holds a view shared by both pages still. */
+    <T> void keepStationary(T target, PropertyAccess<T> access) {
+        if (target == null || !active || access.getTranslationX(target) == 0.0f) return;
+        saveIfAbsent(target, access);
+        access.setTranslationX(target, 0.0f);
     }
 
     /**
-     * Saves the prior state of a panel view (if not already saved during this session) and applies
-     * the horizontal page translation and opacity.
+     * Makes {@link #restoreAndEnd} leave a page view at the values Samsung's own settle code is
+     * about to set, instead of the ones from before the swipe. Each view then changes once rather
+     * than twice in the settle frame.
      */
-    <T> void applyPageTransform(
-            T target,
-            Object animWrapper,
-            float translationX,
-            float alpha,
-            boolean ensureVisible,
-            PropertyAccess<T> access) {
-        if (target == null || !active) {
-            return;
-        }
-        saveIfAbsent(target, animWrapper, access);
-        if (ensureVisible && access.getVisibility(target) != View.VISIBLE) {
-            access.setVisibility(target, animWrapper, View.VISIBLE);
-        }
-        if (access.getTranslationX(target) != translationX) {
-            access.setTranslationX(target, animWrapper, translationX);
-        }
-        if (access.getAlpha(target) != alpha) {
-            access.setAlpha(target, animWrapper, alpha);
-        }
+    <T> void settleAt(T target, float alpha, PropertyAccess<T> access) {
+        if (target == null || !active) return;
+        SavedState<T> saved = saveIfAbsent(target, access);
+        saved.alpha = alpha;
+        saved.translationX = 0.0f;
     }
 
-    /**
-     * Keeps a shared chrome view stationary at {@code translationX = 0.0f}, saving its prior state
-     * first only if {@code translationX} was displaced.
-     */
-    <T> void keepStationaryX(T target, Object animWrapper, PropertyAccess<T> access) {
-        if (target == null || !active) {
-            return;
-        }
-        if (access.getTranslationX(target) != 0.0f) {
-            saveIfAbsent(target, animWrapper, access);
-            access.setTranslationX(target, animWrapper, 0.0f);
-        }
-    }
-
-    /**
-     * Restores all modified views (in reverse order of modification) to their exact saved prior
-     * values and marks this horizontal swipe session inactive.
-     */
+    /** Puts every touched view back, newest first, and ends the session. */
     @SuppressWarnings("unchecked")
     <T> void restoreAndEnd(PropertyAccess<T> access) {
-        if (!active) {
-            return;
-        }
+        if (!active) return;
         active = false;
         for (int i = savedInOrder.size() - 1; i >= 0; i--) {
-            SavedPropertyState<T> state = (SavedPropertyState<T>) savedInOrder.get(i);
-            state.restore(access);
+            ((SavedState<T>) savedInOrder.get(i)).restore(access);
         }
         savedInOrder.clear();
         savedByTarget.clear();
-        composeSlideFractionPinned = false;
-        drawablesPrepared = false;
+        slideFractionPinned = false;
     }
 }
