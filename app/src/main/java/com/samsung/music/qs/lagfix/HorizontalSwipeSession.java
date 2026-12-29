@@ -62,16 +62,18 @@ final class HorizontalSwipeSession {
     View plmnView;
     View qsButtonsContainer;
     boolean reversed;
-    /** Frames drawn so far, and where the Quick Settings page is right now. */
+    /** Fixed for the whole swipe. */
+    PanelStyle style = PanelStyle.SLIDE;
+    /** The frame on screen, and how many this swipe has drawn. */
+    final PanelStyle.Frame frame = new PanelStyle.Frame();
     int frames;
-    float qsTranslationX;
 
-    void begin() {
+    void begin(PanelStyle style) {
         active = true;
+        this.style = style;
         slideFractionPinned = false;
         priorSlideFraction = null;
         frames = 0;
-        qsTranslationX = 0.0f;
         savedByTarget.clear();
         savedInOrder.clear();
     }

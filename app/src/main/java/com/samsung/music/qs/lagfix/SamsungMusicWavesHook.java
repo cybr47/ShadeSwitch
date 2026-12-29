@@ -5,20 +5,23 @@ import android.util.Log;
 import io.github.libxposed.api.XposedModule;
 
 /**
- * Glass Fade Constraints: base v2-glass-fade plus targeted native layout coalescing.
+ * Module entry point.
  *
- * OFF (default): Direct native horizontal page movement with GlassUI's
- * crossfade, without elastic springs, bounce or independent settling inertia.
- * Samsung retains gesture recognition and panel state.
+ * Vertical swipe OFF (default): horizontal panel switching in the chosen animation style. Samsung
+ * keeps gesture recognition, timing and panel state.
  *
- * ON: Install the original area-increase NoSwipePanelHooks (header-only
- * vertical pulls with horizontal panel switching disabled).
+ * Vertical swipe ON: the original area-increase NoSwipePanelHooks (header-only vertical pulls, with
+ * horizontal panel switching disabled).
  *
- * Together-mode quick-QS row hiding is an independent preference.
+ * Hiding the Together quick-QS row is an independent preference.
  */
 public final class SamsungMusicWavesHook extends XposedModule {
     private boolean targetProcess;
     private boolean installed;
+    private volatile PanelStyle style = PanelStyle.SLIDE;
+    /** Held for the life of SystemUI: the framework sends changes to this instance. */
+    private SharedPreferences stylePreferences;
+    private SharedPreferences.OnSharedPreferenceChangeListener styleListener;
 
     @Override
     public void onModuleLoaded(ModuleLoadedParam param) {
@@ -50,7 +53,7 @@ public final class SamsungMusicWavesHook extends XposedModule {
 
         note("Loaded in SystemUI, module version " + BuildConfig.VERSION_NAME
                 + " (" + BuildConfig.BUILD_TYPE + ", gestures="
-                + (vertical ? "header-only-vertical" : "glass-fade-direct")
+                + (vertical ? "header-only-vertical" : "horizontal")
                 + ", hideQuickQsRow=" + hideQuickQs + ")");
 
         ClassLoader loader = param.getClassLoader();
@@ -59,9 +62,8 @@ public final class SamsungMusicWavesHook extends XposedModule {
             // notification-body interception or custom header animation.
             NoSwipePanelHooks.install(this, loader);
         } else {
-            // Keep the tested GlassUI crossfade on native Samsung panels,
-            // using direct native progress with no extra spring/frame loop.
-            HorizontalPanelTransitionHooks.install(this, loader);
+            followStylePreference();
+            HorizontalPanelTransitionHooks.install(this, loader, () -> style);
         }
 
         if (hideQuickQs) {
@@ -71,6 +73,29 @@ public final class SamsungMusicWavesHook extends XposedModule {
         // The legacy area-increase wave-sampling hooks are deliberately omitted
         // for a clean Samsung rendering baseline. Coarsening the waveform's
         // spatial sampling does not increase display frame rate.
+    }
+
+    /**
+     * LSPosed pushes changes to preferences read inside SystemUI, so a new style applies to the next
+     * swipe. If a framework does not, the style read here stays until SystemUI restarts.
+     */
+    private void followStylePreference() {
+        try {
+            stylePreferences = getRemotePreferences(ShadeSwitchPrefs.PREFS_GROUP);
+            styleListener = (prefs, key) -> {
+                if (ShadeSwitchPrefs.KEY_HORIZONTAL_STYLE.equals(key)) readStyle(prefs);
+            };
+            stylePreferences.registerOnSharedPreferenceChangeListener(styleListener);
+            readStyle(stylePreferences);
+        } catch (Throwable error) {
+            warn("Unable to follow the animation style preference", error);
+        }
+    }
+
+    private void readStyle(SharedPreferences prefs) {
+        String value = ShadeSwitchPrefs.readStyle(prefs);
+        style = PanelStyle.forPreference(value);
+        note("Animation style: " + value);
     }
 
     private boolean readPreference(String key) {

@@ -12,8 +12,8 @@ package com.samsung.music.qs.lagfix;
  *    list for EVERY such event.
  *  - The manager's children read event.state and/or event.enabled; the only
  *    observed event.fraction access is PanelTransitionAnimator's debug string.
- *  - ShadeSwitch already owns PanelTransitionAnimator's visual horizontal
- *    slide and suppresses its redundant transient-state view changes.
+ *  - ShadeSwitch replaces PanelTransitionAnimator's horizontal visuals in
+ *    both animation styles, so neither style needs the skipped events.
  *
  * Preserve initial notification, enabled changes, final states, and all events
  * when not actively performing a horizontal swipe. This does not change

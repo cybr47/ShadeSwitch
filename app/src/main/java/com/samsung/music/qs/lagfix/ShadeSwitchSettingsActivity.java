@@ -256,7 +256,7 @@ public final class ShadeSwitchSettingsActivity extends Activity {
         setSwitchesInteractive(false);
         PREFS_EXECUTOR.execute(() -> {
             ShadeSwitchPrefs.SaveResult result =
-                    ShadeSwitchPrefs.commitBoolean(prefsSnapshot, row.key, desiredValue, previousConfirmed);
+                    ShadeSwitchPrefs.commit(prefsSnapshot, row.key, desiredValue, previousConfirmed);
             mainHandler.post(() -> onCommitted(token, row, result));
         });
     }
@@ -265,7 +265,7 @@ public final class ShadeSwitchSettingsActivity extends Activity {
         if (isFinishing() || isDestroyed() || token != operationToken) {
             return;
         }
-        row.confirmed = result.currentValue;
+        row.confirmed = (Boolean) result.value;
         showConfirmedValues();
         boolean serviceStillReady = boundService != null && remotePrefs != null && remotePrefsLoaded;
         setSwitchesInteractive(serviceStillReady);

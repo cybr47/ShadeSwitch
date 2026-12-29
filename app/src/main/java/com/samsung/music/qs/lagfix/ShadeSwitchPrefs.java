@@ -13,7 +13,7 @@ public final class ShadeSwitchPrefs {
     /**
      * Preference key controlling panel-switching gesture mode:
      * <ul>
-     *   <li>{@code false} (default): Samsung's original, unmodified horizontal panel gesture and transition.
+     *   <li>{@code false} (default): horizontal swipes, drawn in the chosen style.
      *   <li>{@code true}: the area-increase header-only vertical pull (notification/QS header and date row),
      *       with horizontal panel switching disabled.
      * </ul>
@@ -23,113 +23,96 @@ public final class ShadeSwitchPrefs {
     /** Hides the compact tile row on Samsung's Together notification panel. */
     public static final String KEY_HIDE_QUICK_QS_ROW = "hide_quick_qs_row";
 
+    /** Horizontal animation style: {@link #STYLE_SLIDE} or {@link #STYLE_ONE_UI}. */
+    public static final String KEY_HORIZONTAL_STYLE = "horizontal_style";
+    public static final String STYLE_SLIDE = "slide";
+    public static final String STYLE_ONE_UI = "one_ui";
+
     /** Off ({@code false}) by default: selects stock Samsung horizontal swipe and animation. */
     public static final boolean DEFAULT_VERTICAL_SWIPE = false;
 
-    /** Switch label in ShadeSwitch settings. */
-    public static final String SWITCH_TITLE = "Vertical swipe to switch panels";
-
-    /** Switch description in ShadeSwitch settings. */
-    public static final String SWITCH_DESCRIPTION =
-            "In Separate style, swipe down from the panel header or date row to switch between Notifications and Quick Settings. Notifications and media controls keep their normal gestures.";
-
-    /** Notice shown only after a confirmed remote write succeeds. */
-    public static final String RESTART_SYSTEMUI_NOTICE = "Restart SystemUI to apply.";
-
-    /** Notice shown while waiting for LSPosed's XposedService binder. */
-    public static final String SERVICE_WAITING_NOTICE =
-            "Waiting for LSPosed service\u2026 Enable ShadeSwitch in LSPosed to edit settings.";
-
     /** Notice shown if LSPosed's XposedService binder disconnects. */
     public static final String SERVICE_DISCONNECTED_NOTICE =
-            "LSPosed service disconnected. Reopen from LSPosed to edit settings.";
-
-    /** Prefix for remote preference read failures. */
-    public static final String LOAD_FAILED_NOTICE =
-            "Failed to load Remote Preferences from LSPosed.";
+            "LSPosed disconnected. Reopen this screen from LSPosed.";
 
     /** Prefix for remote preference write failures. */
     public static final String SAVE_FAILED_NOTICE =
-            "Failed to save setting to LSPosed Remote Preferences.";
+            "Couldn\u2019t save. Try again.";
 
     private ShadeSwitchPrefs() {
     }
 
-    /**
-     * Result of writing a switch to Remote Preferences.
-     */
-    public static final class SaveResult {
-        public final boolean success;
-        public final boolean currentValue;
-        public final String message;
+    /** Result of writing one preference; {@code value} is what is confirmed to be stored. */
+    static final class SaveResult {
+        final boolean success;
+        final Object value;
+        final String message;
 
-        SaveResult(boolean success, boolean currentValue, String message) {
+        SaveResult(boolean success, Object value, String message) {
             this.success = success;
-            this.currentValue = currentValue;
+            this.value = value;
             this.message = message;
         }
     }
 
-    /**
-     * Reads the current {@link #KEY_VERTICAL_SWIPE} value from {@code remotePrefs}.
-     */
-    public static boolean readVerticalSwipe(SharedPreferences remotePrefs) {
-        if (remotePrefs == null) {
-            throw new IllegalStateException("RemotePreferences instance is null");
+    /** Missing and unknown values mean Slide, so older installs and typos stay on the default. */
+    static String normalizeStyle(String value) {
+        return STYLE_ONE_UI.equals(value) ? STYLE_ONE_UI : STYLE_SLIDE;
+    }
+
+    static String readStyle(SharedPreferences remotePrefs) {
+        try {
+            return normalizeStyle(remotePrefs.getString(KEY_HORIZONTAL_STYLE, STYLE_SLIDE));
+        } catch (ClassCastException wrongType) {
+            return STYLE_SLIDE;
         }
+    }
+
+    static boolean readVerticalSwipe(SharedPreferences remotePrefs) {
         return remotePrefs.getBoolean(KEY_VERTICAL_SWIPE, DEFAULT_VERTICAL_SWIPE);
     }
 
-    public static SaveResult commitVerticalSwipe(
-            SharedPreferences remotePrefs, boolean desiredValue, boolean previousValue) {
-        return commitBoolean(remotePrefs, KEY_VERTICAL_SWIPE, desiredValue, previousValue);
-    }
-
     /**
-     * Synchronously commits {@code desiredValue} to {@code remotePrefs} via
-     * {@link SharedPreferences.Editor#commit()}, verifies the committed value, and restores
-     * {@code previousValue} in memory if the remote commit failed.
+     * Saves one Boolean or String with {@link SharedPreferences.Editor#commit()} and reads it back.
      *
-     * @param remotePrefs   connected libxposed RemotePreferences instance (may be null if disconnected)
-     * @param key           remote preference to update
-     * @param desiredValue  new switch state requested by the user
-     * @param previousValue switch state prior to the toggle, restored if the remote write fails
+     * @param remotePrefs null when LSPosed is disconnected
+     * @param previous    the last confirmed value, put back if the write fails
      */
-    static SaveResult commitBoolean(
-            SharedPreferences remotePrefs, String key, boolean desiredValue, boolean previousValue) {
+    static SaveResult commit(SharedPreferences remotePrefs, String key, Object desired, Object previous) {
         if (remotePrefs == null) {
-            return new SaveResult(false, previousValue, SERVICE_DISCONNECTED_NOTICE);
+            return new SaveResult(false, previous, SERVICE_DISCONNECTED_NOTICE);
         }
         try {
-            SharedPreferences.Editor editor = remotePrefs.edit();
-            if (editor == null) {
-                return new SaveResult(false, previousValue, SAVE_FAILED_NOTICE);
-            }
-            boolean committed = editor.putBoolean(key, desiredValue).commit();
-            if (!committed) {
-                // In libxposed RemotePreferences.Editor.commit(), doUpdate() mutates the local map
-                // before doCommit() calls IXposedService.updateRemotePreferences(). Roll back the
-                // in-memory map to previousValue when doCommit() returns false.
+            if (!write(remotePrefs, key, desired)) {
+                // libxposed changes its local copy before asking LSPosed to store it, so a failed
+                // commit leaves the wrong value in memory. Put the confirmed one back.
                 try {
-                    SharedPreferences.Editor rollback = remotePrefs.edit();
-                    if (rollback != null) {
-                        rollback.putBoolean(key, previousValue).commit();
-                    }
+                    write(remotePrefs, key, previous);
                 } catch (Throwable ignored) {
+                    // The caller reverts the control either way.
                 }
-                return new SaveResult(false, previousValue, SAVE_FAILED_NOTICE);
+                return new SaveResult(false, previous, SAVE_FAILED_NOTICE);
             }
-            boolean readBack = remotePrefs.getBoolean(key, !desiredValue);
-            if (readBack != desiredValue) {
-                return new SaveResult(false, readBack, SAVE_FAILED_NOTICE);
-            }
-            return new SaveResult(true, desiredValue, RESTART_SYSTEMUI_NOTICE);
+            Object stored = desired instanceof Boolean wanted
+                    ? (Object) remotePrefs.getBoolean(key, !wanted)
+                    : remotePrefs.getString(key, null);
+            return desired.equals(stored)
+                    ? new SaveResult(true, desired, null)
+                    : new SaveResult(false, stored == null ? previous : stored, SAVE_FAILED_NOTICE);
         } catch (Throwable error) {
             String detail = error.getMessage();
-            String message = (detail != null && !detail.isEmpty())
-                    ? SAVE_FAILED_NOTICE + " (" + detail + ")"
-                    : SAVE_FAILED_NOTICE;
-            return new SaveResult(false, previousValue, message);
+            return new SaveResult(false, previous, detail == null || detail.isEmpty()
+                    ? SAVE_FAILED_NOTICE : SAVE_FAILED_NOTICE + " (" + detail + ")");
         }
+    }
+
+    private static boolean write(SharedPreferences remotePrefs, String key, Object value) {
+        SharedPreferences.Editor editor = remotePrefs.edit();
+        if (value instanceof Boolean flag) {
+            editor.putBoolean(key, flag);
+        } else {
+            editor.putString(key, (String) value);
+        }
+        return editor.commit();
     }
 }

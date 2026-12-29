@@ -8,6 +8,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.WeakHashMap;
+import java.util.function.Supplier;
 import io.github.libxposed.api.XposedInterface;
 
 /**
@@ -19,6 +20,7 @@ final class HorizontalPanelTransitionHooks {
 
     private final SamsungMusicWavesHook module;
     private final HorizontalTransitionPanels panels;
+    private final Supplier<PanelStyle> style;
     private final WeakHashMap<Object, HorizontalSwipeSession> sessions = new WeakHashMap<>();
     private final WeakHashMap<Object, HorizontalSwipeSession> adapterSessions = new WeakHashMap<>();
     private int activeSessionCount;
@@ -36,16 +38,18 @@ final class HorizontalPanelTransitionHooks {
     private int redundantManagerFanouts;
     private int reportedManagerSessions;
 
-    private HorizontalPanelTransitionHooks(SamsungMusicWavesHook module, ClassLoader loader)
-            throws ReflectiveOperationException {
+    private HorizontalPanelTransitionHooks(SamsungMusicWavesHook module, ClassLoader loader,
+            Supplier<PanelStyle> style) throws ReflectiveOperationException {
         this.module = module;
+        this.style = style;
         this.panels = new HorizontalTransitionPanels(loader);
     }
 
-    static void install(SamsungMusicWavesHook module, ClassLoader loader) {
+    /** @param style read once at the start of each swipe, so a swipe never changes style midway */
+    static void install(SamsungMusicWavesHook module, ClassLoader loader, Supplier<PanelStyle> style) {
         List<XposedInterface.HookHandle> handles = new ArrayList<>();
         try {
-            HorizontalPanelTransitionHooks hooks = new HorizontalPanelTransitionHooks(module, loader);
+            HorizontalPanelTransitionHooks hooks = new HorizontalPanelTransitionHooks(module, loader, style);
             handles.add(module.hook(hooks.panels.slide)
                     .setId("horizontal-panel-slide")
                     .intercept(hooks::interceptSlide));
@@ -91,7 +95,7 @@ final class HorizontalPanelTransitionHooks {
                         + " (retain first/final/layout updates)");
             } catch (Throwable optionalError) {
                 module.warn("Native constraint coalescer unavailable;"
-                        + " Glass Fade remains enabled", optionalError);
+                        + " the panel animation still works", optionalError);
             }
             // Second optional optimization from Samsung's actual DEX:
             // SecQSImplAnimatorManager allocates a Consumer + Java Stream and
@@ -116,9 +120,9 @@ final class HorizontalPanelTransitionHooks {
                         + " (retain first/enabled/final events)");
             } catch (Throwable optionalError) {
                 module.warn("QS animator fan-out optimization unavailable;"
-                        + " Glass Fade and constraint coalescing remain enabled", optionalError);
+                        + " the panel animation still works", optionalError);
             }
-            module.note("Glass fade-native horizontal hooks installed"
+            module.note("Horizontal panel animation hooks installed"
                     + " (direct progress, no bounce or extra frame loop)");
         } catch (Throwable error) {
             for (int i = handles.size() - 1; i >= 0; i--) {
@@ -183,7 +187,7 @@ final class HorizontalPanelTransitionHooks {
                     || panels.resolvePanelWidth(session) <= 0.0f) {
                 return null;
             }
-            session.begin();
+            session.begin(style.get());
             sessions.put(animator, session);
             if (session.composeAdapter != null) adapterSessions.put(session.composeAdapter, session);
             if (activeSessionCount++ == 0) {
@@ -202,18 +206,16 @@ final class HorizontalPanelTransitionHooks {
     }
 
     private void applyFrame(HorizontalSwipeSession session, float qsShown, float width) {
-        float qs = GlassFadeMath.clamp01(qsShown);
-        float sign = session.reversed ? -1f : 1f;
-        float qsX = sign * width * (1f - qs);
-        float shadeX = -sign * width * qs;
-        float qsAlpha = GlassFadeMath.alpha(qs);
-        float shadeAlpha = GlassFadeMath.alpha(1f - qs);
+        PanelStyle.Frame frame = session.frame;
+        session.style.draw(qsShown, width, session.reversed, frame);
         session.frames++;
-        session.qsTranslationX = qsX;
-        session.applyPage(session.qsRootView, qsX, qsAlpha, panels);
-        session.applyPage(session.shadeRootView, shadeX, shadeAlpha, panels);
-        session.applyPage(session.buttonView, shadeX, shadeAlpha, panels);
-        session.applyPage(session.clockDateView, shadeX, shadeAlpha, panels);
+        session.applyPage(session.qsRootView, frame.qsX, frame.qsAlpha, panels);
+        // The clock, date and header buttons belong to the Notifications page.
+        float x = frame.notificationsX;
+        float alpha = frame.notificationsAlpha;
+        session.applyPage(session.shadeRootView, x, alpha, panels);
+        session.applyPage(session.buttonView, x, alpha, panels);
+        session.applyPage(session.clockDateView, x, alpha, panels);
         session.keepStationary(session.headerView, panels);
         session.keepStationary(session.plmnView, panels);
         session.keepStationary(session.qsButtonsContainer, panels);
@@ -226,7 +228,7 @@ final class HorizontalPanelTransitionHooks {
     private boolean isQsPageDisplaced() {
         if (failed || activeSessionCount <= 0 || !mainThread()) return false;
         for (HorizontalSwipeSession session : sessions.values()) {
-            if (session.isActive() && session.frames > 3 && session.qsTranslationX != 0.0f) return true;
+            if (session.isActive() && session.frames > 3 && session.frame.qsX != 0.0f) return true;
         }
         return false;
     }

@@ -41,7 +41,7 @@ public final class HorizontalSwipeSessionTest {
 
     @Before
     public void swipeFromNotifications() {
-        session.begin();
+        session.begin(PanelStyle.SLIDE);
         session.markSlideFractionPinned(1f);
         session.applyPage(qs, 700f, 0.4f, ACCESS);
         session.applyPage(shade, -300f, 0.8f, ACCESS);
@@ -106,7 +106,7 @@ public final class HorizontalSwipeSessionTest {
     @Test
     public void nudgedFractionIsRestoredAsExactlyHidden() {
         HorizontalSwipeSession other = new HorizontalSwipeSession();
-        other.begin();
+        other.begin(PanelStyle.SLIDE);
         other.markSlideFractionPinned(Math.nextUp(1f));
         assertEquals(1f, other.slideFractionAfterEnd(TRANSITION_STATE), 0f);
     }
@@ -114,7 +114,7 @@ public final class HorizontalSwipeSessionTest {
     @Test
     public void unpinnedFractionIsNeverWritten() {
         HorizontalSwipeSession other = new HorizontalSwipeSession();
-        other.begin();
+        other.begin(PanelStyle.SLIDE);
         assertNull(other.slideFractionAfterEnd(SHADE_STATE));
     }
 
@@ -154,7 +154,7 @@ public final class HorizontalSwipeSessionTest {
     public void startingAgainForgetsThePreviousSwipe() {
         session.restoreAndEnd(ACCESS);
         assertTrue(!session.isActive());
-        session.begin();
+        session.begin(PanelStyle.SLIDE);
         assertFalse(session.isSlideFractionPinned());
         session.restoreAndEnd(ACCESS);
         assertPage(qs, View.INVISIBLE, 0f, 0f);
