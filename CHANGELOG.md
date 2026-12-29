@@ -1,5 +1,33 @@
 # Changelog
 
+## v3-dual-motion — 3.0.0
+
+**Smoother swipes**
+- The 40.6 ms worst frame came from Quick Settings rebuilding every tile at once. Samsung's scene is
+  not destroyed when the panel hides, but `isPresenting` turns false, so each tile drops its icon and
+  the next swipe rebuilds them all. That value now stays true while the shade is open and unlocked.
+- After the shade opens and goes still, Quick Settings is prepared for the first swipe.
+- Released when the shade closes, the screen turns off, the configuration or panel mode changes, or a
+  hook fails. The media waveform's 120 Hz loop is parked while its page is hidden.
+- The end of a swipe writes each view once and skips Samsung's immediate repeat of the same work.
+- Quick Settings no longer stores its window position, and recomposes, on every swipe frame.
+- Views and setters are resolved once per swipe. Unused motion maths is gone.
+
+**Two animations**
+- Slide (default) keeps its movement, fade and finger tracking.
+- One UI uses Samsung's short travel with a retimed crossfade.
+- A new choice applies on the next swipe.
+
+**Settings**
+- New plain screen: true black in dark mode, dynamic colours, animated switches and live previews.
+- Existing settings are kept. Unknown animation values fall back to Slide.
+
+**Fixes**
+- A swipe with no usable width now ends properly instead of leaving later events suppressed.
+- A failing hook now restores the Quick Settings slide fraction as well as the views.
+
+None of the performance changes have been measured on a phone yet.
+
 ## v2-glass-fade-eventperf — scoped QS animator callback deduplication
 
 - Based on the 6.82% jank `v2-glass-fade-constraints` experiment, with identical fade and native pages.

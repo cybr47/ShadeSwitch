@@ -36,6 +36,8 @@ for index, argument in enumerate(sys.argv[1:]):
         assert not any(name.startswith("Lio/github/libxposed/api/") for name in classes), "compileOnly API bundled"
         assert "Lcom/samsung/music/qs/lagfix/HorizontalPanelTransitionHooks;" in classes, "Native visual animator missing"
         assert "Lcom/samsung/music/qs/lagfix/GlassFadeMath;" in classes, "GlassUI fade curve missing"
+        assert "Lcom/samsung/music/qs/lagfix/OneUiFadeMath;" in classes, "One UI fade curve missing"
+        assert "Lcom/samsung/music/qs/lagfix/QsSceneKeeper;" in classes, "Quick Settings scene keeper missing"
         assert "Lcom/samsung/music/qs/lagfix/TransitionConstraintGate;" in classes, "Native constraint gate missing"
         assert "Lcom/samsung/music/qs/lagfix/AnimatorFanoutGate;" in classes, "QS animator fanout gate missing"
         assert "Lcom/samsung/music/qs/lagfix/GlassMotionPhysics;" not in classes, "Inertial bounce physics unexpectedly included"
@@ -53,7 +55,10 @@ for index, argument in enumerate(sys.argv[1:]):
             # line per SystemUI start, so the LSPosed log proves the module loaded and its hooks installed.
             blob = b"".join(dexes)
             for message in [b"Loaded in SystemUI, module version",
-                            b"Glass fade-native horizontal hooks installed",
+                            b"Horizontal panel animation hooks installed",
+                            b"Quick Settings scene keeper installed",
+                            b"Quick Settings position coalescer installed",
+                            b"Animation style: ",
                             b"Native transition constraint coalescer installed",
                             b"Native QS animator fan-out coalescer installed",
                             b"Panel gesture hooks installed",

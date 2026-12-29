@@ -15,8 +15,8 @@ android {
         applicationId = "com.samsung.music.qs.lagfix"
         minSdk = 31
         targetSdk = 36
-        versionCode = 9
-        versionName = "2.6.4-glass-eventperf"
+        versionCode = 14
+        versionName = "3.0.0-dual-motion"
     }
 
     buildTypes {
