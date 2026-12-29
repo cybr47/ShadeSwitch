@@ -1,37 +1,63 @@
-# One UI QS Lag Fix
+# ShadeSwitch
 
-SystemUI-only libxposed module targeting the supplied Samsung One UI 9 Indian-ROM SystemUI 17 APK. See [APK findings](docs/ONEUI9-ANALYSIS.md) and [changelog](CHANGELOG.md).
+An LSPosed module (libxposed API 102) that improves switching between Notifications and Quick Settings
+on One UI 9. Samsung's own panels, media player, clock and buttons stay in place.
 
-## Branches
-- **main**: media-wave sampling only; Samsung's panel gestures.
-- **no-swipe-panel-switch**: separate gesture experiment derived from updated main; see that branch's gesture documentation.
+## Settings
 
-The original optimization reduces the legacy media progress wave's sampling resolution (stepX=10). One UI 9 also contains a colourful renderer whose per-style step is clamped to 1..8; this fork uses 8 and reapplies after style updates. This reduces sampling work. Smoothness and battery improvements have not been measured on-device.
+Open ShadeSwitch from LSPosed.
 
-## Install and runtime rollback
-1. Use an LSPosed implementation supporting **modern libxposed API 102**.
-2. Install one branch APK, enable it with **System UI / com.android.systemui** scope and reboot.
-3. Both branches share one application ID; install only one variant.
+| Setting | What it does | Applies |
+| --- | --- | --- |
+| **Page overlap** | How much the two pages show through each other in a sideways swipe | Next swipe |
+| **Vertical swipe** | Swipe down on the header to switch panels instead of sideways | After restarting SystemUI |
+| **Hide Quick Settings row** | Removes the small tile row in Together style | After restarting SystemUI |
 
-Disable this module in LSPosed and reboot to restore stock behavior. To keep media sampling and discard the gesture experiment, install the main APK (same certificate; its older versionCode may require uninstalling the branch APK first), enable it and reboot. If SystemUI is unusable, follow your LSPosed implementation's documented module-disable/recovery procedure.
+Page overlap has three positions and is disabled while Vertical swipe is on:
+
+- **Slide** (default): no overlap. Full-width pages move side by side.
+- **Reduced**: Samsung's short movement, with the fades timed so only one page is readable.
+- **Stock**: Samsung's own movement and fades.
+
+## Install
+
+1. Disable the separate GlassUI module if you use it.
+2. Install the signed `app-release.apk` from the branch's latest **Build APKs** run.
+3. Enable ShadeSwitch for SystemUI in LSPosed and restart SystemUI.
+
+To roll back, install an earlier signed build. Android needs the newer one uninstalled first, which
+also clears the module's settings.
+
+## How it works
+
+- Samsung handles the gesture, the release decision, timing and panel state. ShadeSwitch draws each
+  frame directly from Samsung's progress, with no springs or extra frame loop.
+- `HorizontalPanelTransitionHooks` runs one swipe session. `PanelStyle` holds the three animations.
+- `QsSceneKeeper` keeps Quick Settings built while the shade is open.
+  See [docs/SCENE-RETENTION.md](docs/SCENE-RETENTION.md).
+- Every hook is resolved once. A mismatch is logged and Samsung's behaviour stays. The optimisations
+  are independent, so one can be unavailable without losing the animation.
+
+Checked against the SystemUI recorded in `docs/systemui-hook-contracts.json`; other firmware is
+unverified.
+
+## Checking it works
+
+The LSPosed log should show, after restarting SystemUI:
+
+- `Horizontal panel animation hooks installed`
+- `Quick Settings scene keeper installed`
+- `Quick Settings position coalescer installed`
+- `Native transition constraint coalescer installed`
+- `Native QS animator fan-out coalescer installed`
+- `Animation style: slide` (`one_ui` is Reduced, `stock` is Stock)
+
+Perfetto traces that include SystemUI's app trace sections show `ShadeSwitch:start`,
+`ShadeSwitch:frame`, `ShadeSwitch:settle` and `ShadeSwitch:prepareQs`.
 
 ## Build
-JDK 21, SDK platform 36 and build-tools 36.0.0:
-```sh
-./gradlew :app:testDebugUnitTest :app:lintDebug :app:lintRelease :app:assembleDebug :app:assembleRelease
-ANDROID_HOME=/path/to/android-sdk bash scripts/package-apks.sh
+
 ```
-
-The **Build APKs** Actions workflow runs on pushes to both branches and supports manual dispatch. Artifacts contain:
-- `app-debug.apk`: debuggable, module diagnostics enabled.
-- `app-release.apk`: R8 optimized, resource shrunk, non-debuggable, module diagnostics removed.
-- `BUILD.txt`, signing certificate details and `SHA256SUMS.txt`.
-
-Both APK variants are signed with the same repository keystore on push/manual builds. Repository secrets `KEYSTORE_BASE64` and `KEYSTORE_PASSWORD` are required; `KEYSTORE_ALIAS` and `KEY_PASSWORD` are optional (key password defaults to store password). Missing credentials fail the build before compilation; there is no test-key fallback. Certificate verification confirms both APK signatures match and records the public SHA-256 fingerprint in `SIGNING.txt`. The private keystore is temporary and is never committed or uploaded. PR builds run checks without accessing signing secrets or publishing signed APKs. An older test-signed installation must be uninstalled once before installing an APK signed with the repository key.
-
-## Source rollback
-Pre-work main: `68fd7d47cc6b466690874bab1057e2eb59815e75`.
-Use `git revert <commit>` then a normal push for a history-preserving rollback. Stage 2 is confined to its branch and can be discarded without modifying main.
-
-## Attribution and license
-The original stepX optimization is from Samsung QS Lag Fix / OneUI-QSlagfix, originally targeting UN1CA 3. See [NOTICE](NOTICE) and [LICENSE](LICENSE) (Apache License 2.0).
+./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease
+python3 scripts/verify-dex-contracts.py classes*.dex   # dex files from your SystemUI.apk
+```

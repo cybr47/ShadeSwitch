@@ -1,107 +1,122 @@
 package com.samsung.music.qs.lagfix;
 
-import android.graphics.PorterDuff;
+import android.content.SharedPreferences;
 import android.util.Log;
-import android.view.View;
-import java.lang.reflect.Constructor;
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
-import java.util.List;
 import io.github.libxposed.api.XposedModule;
 
-/** One UI 9 media wave sampling, installed once in the SystemUI main process. */
+/**
+ * Module entry point.
+ *
+ * Vertical swipe OFF (default): horizontal panel switching in the chosen animation style. Samsung
+ * keeps gesture recognition, timing and panel state.
+ *
+ * Vertical swipe ON: the original area-increase NoSwipePanelHooks (header-only vertical pulls, with
+ * horizontal panel switching disabled).
+ *
+ * Hiding the Together quick-QS row is an independent preference.
+ */
 public final class SamsungMusicWavesHook extends XposedModule {
     private boolean targetProcess;
     private boolean installed;
+    private volatile PanelStyle style = PanelStyle.SLIDE;
+    /** Held for the life of SystemUI: the framework sends changes to this instance. */
+    private SharedPreferences stylePreferences;
+    private SharedPreferences.OnSharedPreferenceChangeListener styleListener;
 
     @Override
     public void onModuleLoaded(ModuleLoadedParam param) {
         targetProcess = "com.android.systemui".equals(param.getProcessName());
+        if (BuildConfig.DEBUG) {
+            debug("Module loaded: process=" + param.getProcessName()
+                    + "; target=" + targetProcess + "; version=" + BuildConfig.VERSION_NAME
+                    + "; framework=" + getFrameworkName() + " " + getFrameworkVersion()
+                    + "; api=" + getApiVersion(), null);
+        }
+    }
+
+    @Override
+    public void onPackageLoaded(PackageLoadedParam param) {
+        if (BuildConfig.DEBUG && "com.android.systemui".equals(param.getPackageName())) {
+            debug("SystemUI package loaded: target=" + targetProcess, null);
+        }
     }
 
     @Override
     public void onPackageReady(PackageReadyParam param) {
-        if (!targetProcess || installed || !"com.android.systemui".equals(param.getPackageName())) {
+        if (!targetProcess || installed
+                || !"com.android.systemui".equals(param.getPackageName())) {
             return;
         }
         installed = true;
+        boolean vertical = readPreference(ShadeSwitchPrefs.KEY_VERTICAL_SWIPE);
+        boolean hideQuickQs = readPreference(ShadeSwitchPrefs.KEY_HIDE_QUICK_QS_ROW);
+
+        note("Loaded in SystemUI, module version " + BuildConfig.VERSION_NAME
+                + " (" + BuildConfig.BUILD_TYPE + ", gestures="
+                + (vertical ? "header-only-vertical" : "horizontal")
+                + ", hideQuickQsRow=" + hideQuickQs + ")");
+
         ClassLoader loader = param.getClassLoader();
-        installLegacyWave(loader);
-        installColorfulWave(loader);
+        if (vertical) {
+            // EXACT original implementation from area-increase, not tgtr's
+            // notification-body interception or custom header animation.
+            NoSwipePanelHooks.install(this, loader);
+        } else {
+            followStylePreference();
+            HorizontalPanelTransitionHooks.install(this, loader, () -> style);
+        }
+
+        if (hideQuickQs) {
+            TogetherQuickQsHooks.install(this, loader);
+        }
+
+        // The legacy area-increase wave-sampling hooks are deliberately omitted
+        // for a clean Samsung rendering baseline. Coarsening the waveform's
+        // spatial sampling does not increase display frame rate.
     }
 
-    private void installLegacyWave(ClassLoader loader) {
+    /**
+     * LSPosed pushes changes to preferences read inside SystemUI, so a new style applies to the next
+     * swipe. If a framework does not, the style read here stays until SystemUI restarts.
+     */
+    private void followStylePreference() {
         try {
-            Class<?> renderer = Class.forName(
-                    "com.android.systemui.media.audiovisseekbar.renderer.track.auto.MultiWaveAreaTrackRenderer",
-                    false, loader);
-            Class<?> config = Class.forName(
-                    "com.android.systemui.media.audiovisseekbar.config.AudioVisSeekBarConfig", false, loader);
-            Field step = intField(renderer, "stepX");
-            Constructor<?> constructor = renderer.getDeclaredConstructor(View.class, config);
-            hook(constructor).setId("legacy-wave-sampling").intercept(chain -> {
-                Object result = chain.proceed();
-                // The original optimization. No draw/frame callbacks are hooked.
-                raiseStep(step, chain.getThisObject(), 10);
-                return result;
-            });
-            debug("Legacy wave sampling installed (minimum stepX=10)", null);
+            stylePreferences = getRemotePreferences(ShadeSwitchPrefs.PREFS_GROUP);
+            styleListener = (prefs, key) -> {
+                if (ShadeSwitchPrefs.KEY_HORIZONTAL_STYLE.equals(key)) readStyle(prefs);
+            };
+            stylePreferences.registerOnSharedPreferenceChangeListener(styleListener);
+            readStyle(stylePreferences);
         } catch (Throwable error) {
-            debug("Legacy renderer unavailable; leaving that renderer unchanged", error);
+            warn("Unable to follow the animation style preference", error);
         }
     }
 
-    private void installColorfulWave(ClassLoader loader) {
+    private void readStyle(SharedPreferences prefs) {
+        String value = ShadeSwitchPrefs.readStyle(prefs);
+        style = PanelStyle.forPreference(value);
+        note("Animation style: " + value);
+    }
+
+    private boolean readPreference(String key) {
         try {
-            Class<?> style = Class.forName(
-                    "com.android.systemui.media.colorfulwave.renderer.MultiWaveAreaTrackRenderer$WaveStyle",
-                    false, loader);
-            Class<?> renderer = Class.forName(
-                    "com.android.systemui.media.colorfulwave.renderer.MultiWaveAreaTrackRenderer", false, loader);
-            Field step = intField(style, "stepX");
-            Field styles = renderer.getDeclaredField("waveStyles");
-            styles.setAccessible(true);
-            Constructor<?> constructor = style.getDeclaredConstructor(
-                    int.class, int.class, int.class, PorterDuff.Mode.class,
-                    float.class, float.class, float.class, float.class, float.class,
-                    float.class, float.class, int.class);
-            Method setStyles = renderer.getDeclaredMethod("setWaveStyles", List.class);
-            // Resolve the complete contract before registering either hook.
-            hook(constructor).setId("colorful-wave-sampling").intercept(chain -> {
-                Object result = chain.proceed();
-                // draw() clamps this renderer's stepX to 1..8; 10 would still become 8.
-                raiseStep(step, chain.getThisObject(), 8);
-                return result;
-            });
-            hook(setStyles).setId("colorful-wave-style-updates").intercept(chain -> {
-                Object result = chain.proceed();
-                // Samsung copies mutable styles into existing instances on album/theme changes.
-                Object value = styles.get(chain.getThisObject());
-                if (value instanceof List<?> list) {
-                    for (Object wave : list) {
-                        if (style.isInstance(wave)) raiseStep(step, wave, 8);
-                    }
-                }
-                return result;
-            });
-            debug("Colorful wave sampling installed (effective stepX=8)", null);
+            SharedPreferences prefs = getRemotePreferences(ShadeSwitchPrefs.PREFS_GROUP);
+            if (prefs != null) return prefs.getBoolean(key, false);
         } catch (Throwable error) {
-            debug("Colorful renderer unavailable; leaving that renderer unchanged", error);
+            warn("Unable to read remote preference " + key, error);
         }
-    }
-
-    private static Field intField(Class<?> type, String name) throws ReflectiveOperationException {
-        Field field = type.getDeclaredField(name);
-        if (field.getType() != int.class) throw new NoSuchFieldException(name + " must be int");
-        field.setAccessible(true);
-        return field;
-    }
-
-    private static void raiseStep(Field field, Object receiver, int minimum) throws IllegalAccessException {
-        if (field.getInt(receiver) < minimum) field.setInt(receiver, minimum);
+        return false;
     }
 
     void debug(String message, Throwable error) {
-        if (BuildConfig.DEBUG) log(Log.DEBUG, "OneUI-QSlagfix", message, error);
+        if (BuildConfig.DEBUG) log(Log.INFO, "ShadeSwitch", message, error);
+    }
+
+    void note(String message) {
+        log(Log.INFO, "ShadeSwitch", message, null);
+    }
+
+    void warn(String message, Throwable error) {
+        log(Log.WARN, "ShadeSwitch", message, error);
     }
 }

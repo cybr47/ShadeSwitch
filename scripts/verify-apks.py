@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify actual APK entry, scope, API packaging and release diagnostic removal."""
+"""Verify actual APK entry, scope, API packaging, release status log lines and the debuggable flag."""
 import struct
 import subprocess
 import sys
@@ -32,14 +32,38 @@ for index, argument in enumerate(sys.argv[1:]):
         dexes = [apk.read(name) for name in apk.namelist() if name.startswith("classes") and name.endswith(".dex")]
         classes = set().union(*(defined_classes(dex) for dex in dexes))
         for entry in entries:
-            assert "L" + entry.replace(".", "/") + ";" in classes, "R8 removed module entry"
-        assert not any(name.startswith("Lio/github/libxposed/") for name in classes), "compileOnly API bundled"
+            assert "L" + entry.replace(".", "/") + ";" in classes, "module entry class missing from the APK"
+        assert not any(name.startswith("Lio/github/libxposed/api/") for name in classes), "compileOnly API bundled"
+        assert "Lcom/samsung/music/qs/lagfix/HorizontalPanelTransitionHooks;" in classes, "Native visual animator missing"
+        assert "Lcom/samsung/music/qs/lagfix/GlassFadeMath;" in classes, "GlassUI fade curve missing"
+        assert "Lcom/samsung/music/qs/lagfix/OneUiFadeMath;" in classes, "One UI fade curve missing"
+        assert "Lcom/samsung/music/qs/lagfix/QsSceneKeeper;" in classes, "Quick Settings scene keeper missing"
+        assert "Lcom/samsung/music/qs/lagfix/TransitionConstraintGate;" in classes, "Native constraint gate missing"
+        assert "Lcom/samsung/music/qs/lagfix/AnimatorFanoutGate;" in classes, "QS animator fanout gate missing"
+        assert "Lcom/samsung/music/qs/lagfix/GlassMotionPhysics;" not in classes, "Inertial bounce physics unexpectedly included"
+        # Prevent old QS lagfix sampling hooks from being reintroduced silently.
+        # They are not needed for either v2 mode and do not control frame scheduling.
+        forbidden = (b"MultiWaveAreaTrackRenderer", b"legacy-wave-sampling",
+                     b"colorful-wave-sampling", b"colorful-wave-style-updates",
+                     b"raiseStep", b"setWaveStyles")
+        for identifier in forbidden:
+            assert all(identifier not in dex for dex in dexes), (
+                "Obsolete media-wave lagfix reference bundled: " + identifier.decode())
         assert "assets/xposed_init" not in apk.namelist(), "legacy entry remains"
         if index == 1:
-            for dex in dexes:
-                for message in [b"Legacy wave sampling installed", b"Colorful renderer unavailable",
-                                b"Colorful wave sampling installed", b"Panel gesture hooks installed"]:
-                    assert message not in dex, "release contains module diagnostic strings"
+            # Release is intentionally not minified (see app/build.gradle.kts) and writes one short status
+            # line per SystemUI start, so the LSPosed log proves the module loaded and its hooks installed.
+            blob = b"".join(dexes)
+            for message in [b"Loaded in SystemUI, module version",
+                            b"Horizontal panel animation hooks installed",
+                            b"Quick Settings scene keeper installed",
+                            b"Quick Settings position coalescer installed",
+                            b"Animation style: ",
+                            b"Native transition constraint coalescer installed",
+                            b"Native QS animator fan-out coalescer installed",
+                            b"Panel gesture hooks installed",
+                            b"Together style compact tile row hook installed"]:
+                assert message in blob, "release lacks its status log line: " + message.decode()
     sdk = os.environ.get("ANDROID_HOME") or os.environ["ANDROID_SDK_ROOT"]
     actual = subprocess.check_output([str(Path(sdk) / "cmdline-tools/latest/bin/apkanalyzer"),
                                       "manifest", "debuggable", str(path)], text=True).strip()

@@ -1,4 +1,20 @@
 <resources>
-    <string name="app_name">One UI QS Lag Fix</string>
-    <string name="xposed_description">Optimizes Quick Settings performance by reducing the rendering resolution of the music progress wave animation.</string>
+    <string name="app_name">ShadeSwitch</string>
+    <string name="xposed_description">Swipe left or right to switch between Notifications and Quick Settings.</string>
+    <string name="section_overlap">Page overlap</string>
+    <string name="style_slide">Slide</string>
+    <string name="style_reduced">Reduced</string>
+    <string name="style_stock">Stock</string>
+    <string name="style_unavailable">Turn off vertical swipe to change this.</string>
+    <string name="section_gesture">Gesture</string>
+    <string name="vertical_swipe_title">Vertical swipe</string>
+    <string name="vertical_swipe_summary">Swipe down on the header to switch panels.</string>
+    <string name="together_style">Together style</string>
+    <string name="hide_quick_qs_title">Hide Quick Settings row</string>
+    <string name="hide_quick_qs_summary">Remove the small tile row above notifications.</string>
+    <string name="style_applies_next_swipe">Applies on your next swipe. If it doesn\u2019t, restart SystemUI.</string>
+    <string name="restart_systemui_to_apply">Restart SystemUI to apply.</string>
+    <string name="lsposed_service_waiting">Waiting for LSPosed. Make sure ShadeSwitch is enabled there.</string>
+    <string name="lsposed_service_disconnected">LSPosed disconnected. Reopen this screen from LSPosed.</string>
+    <string name="lsposed_prefs_load_failed">Couldn\u2019t read settings from LSPosed.</string>
 </resources>
