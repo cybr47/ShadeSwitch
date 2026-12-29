@@ -268,6 +268,20 @@ final class QsSceneKeeper {
         }
     }
 
+    /** Rotating with the shade open drops the scene; rebuild it once the new layout is idle. */
+    private void prepareAgain() {
+        Object helper = helperRef.get();
+        if (disabled || helper == null) return;
+        try {
+            if (SceneRetention.canHold(currentState.getInt(helper),
+                    panelExpanded.getBoolean(helper), unlocked())) {
+                schedulePreparation(helper);
+            }
+        } catch (ReflectiveOperationException | RuntimeException error) {
+            shutDown(error);
+        }
+    }
+
     private void cancelPreparation() {
         handler.removeCallbacks(layoutAhead);
         stopWaiting();
@@ -391,6 +405,7 @@ final class QsSceneKeeper {
                 @Override
                 public void onConfigurationChanged(Configuration configuration) {
                     release();
+                    prepareAgain();
                 }
 
                 @Override

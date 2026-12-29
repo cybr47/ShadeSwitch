@@ -12,6 +12,8 @@ interface PanelStyle {
         float qsAlpha;
         float notificationsX;
         float notificationsAlpha;
+        /** Clock, date and buttons. They fade with Notifications but may travel less. */
+        float headerX;
     }
 
     /**
@@ -20,30 +22,47 @@ interface PanelStyle {
      */
     void draw(float qsShown, float width, boolean reversed, Frame out);
 
-    /** Pages move side by side across the full width and never overlap. */
+    /** No overlap: pages move side by side across the full width. */
     PanelStyle SLIDE = (qsShown, width, reversed, out) -> {
         float qs = GlassFadeMath.clamp01(qsShown);
         float sign = reversed ? -1f : 1f;
         out.qsX = sign * width * (1f - qs);
         out.notificationsX = -sign * width * qs;
+        out.headerX = out.notificationsX;
         out.qsAlpha = GlassFadeMath.alpha(qs);
         out.notificationsAlpha = GlassFadeMath.alpha(1f - qs);
     };
 
-    /** Samsung's short travel and crossfade, with the fades timed so the pages take turns. */
-    PanelStyle ONE_UI = (qsShown, width, reversed, out) -> {
+    /** Samsung's short travel, with the fades timed so the pages take turns. */
+    PanelStyle REDUCED = (qsShown, width, reversed, out) -> {
         float qs = GlassFadeMath.clamp01(qsShown);
         float sign = reversed ? -1f : 1f;
         float travel = OneUiFadeMath.travel(width);
         out.qsX = sign * travel * OneUiFadeMath.away(qs);
         out.notificationsX = -sign * travel * OneUiFadeMath.away(1f - qs);
+        out.headerX = out.notificationsX;
         out.qsAlpha = OneUiFadeMath.alpha(qs);
         out.notificationsAlpha = OneUiFadeMath.alpha(1f - qs);
     };
 
+    /** Samsung's own movement and fades, so the pages overlap as they do without ShadeSwitch. */
+    PanelStyle STOCK = (qsShown, width, reversed, out) -> {
+        float qs = GlassFadeMath.clamp01(qsShown);
+        float sign = reversed ? -1f : 1f;
+        float notifications = OneUiFadeMath.stockNotificationsAlpha(1f - qs);
+        out.qsX = sign * OneUiFadeMath.SAMSUNG_TRAVEL_PX * (1f - qs);
+        out.notificationsX = -sign * OneUiFadeMath.SAMSUNG_TRAVEL_PX * (1f - notifications);
+        out.headerX = -sign * OneUiFadeMath.SAMSUNG_HEADER_TRAVEL_PX * (1f - notifications);
+        out.qsAlpha = qs;
+        out.notificationsAlpha = notifications;
+    };
+
     /** Unknown or missing values fall back to Slide. */
     static PanelStyle forPreference(String value) {
-        return ShadeSwitchPrefs.STYLE_ONE_UI.equals(ShadeSwitchPrefs.normalizeStyle(value))
-                ? ONE_UI : SLIDE;
+        return switch (ShadeSwitchPrefs.normalizeStyle(value)) {
+            case ShadeSwitchPrefs.STYLE_REDUCED -> REDUCED;
+            case ShadeSwitchPrefs.STYLE_STOCK -> STOCK;
+            default -> SLIDE;
+        };
     }
 }

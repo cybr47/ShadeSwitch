@@ -1,17 +1,21 @@
 package com.samsung.music.qs.lagfix;
 
 /**
- * Timing for the One UI style.
+ * Timing for the Stock and Reduced overlap.
  *
- * <p>Samsung fades Notifications over half of the swipe but Quick Settings over all of it, so both are
- * readable in the middle. Here both pages use one curve: a page is invisible until {@link #APPEAR} of
- * it is shown, then eases in. The two curves cross at about 20% opacity, which is enough to avoid a
- * blank flash and too faint to read.
+ * <p>Samsung fades Quick Settings evenly over the whole swipe (in Compose) but Notifications only
+ * over its own half (in PanelTransitionAnimator), so both are visible whenever Notifications is.
+ *
+ * <p>Reduced gives both pages one curve instead: a page is invisible until {@link #APPEAR} of it is
+ * shown, then eases in. The curves cross at about 20% opacity, which is enough to avoid a blank flash
+ * and too faint to read.
  */
 final class OneUiFadeMath {
     /** Samsung moves both pages by this many pixels, whatever the density. */
     static final float SAMSUNG_TRAVEL_PX = 300f;
-    /** Keeps the travel short on a narrow panel. */
+    /** The clock, date and header buttons move slightly less. */
+    static final float SAMSUNG_HEADER_TRAVEL_PX = 250f;
+    /** Keeps the reduced travel short on a narrow panel. */
     static final float MAX_TRAVEL_OF_WIDTH = 0.3f;
     static final float APPEAR = 0.44f;
 
@@ -34,5 +38,9 @@ final class OneUiFadeMath {
 
     static float travel(float width) {
         return Math.min(SAMSUNG_TRAVEL_PX, width * MAX_TRAVEL_OF_WIDTH);
+    }
+
+    static float stockNotificationsAlpha(float shown) {
+        return GlassFadeMath.clamp01((shown - 0.5f) / 0.5f);
     }
 }

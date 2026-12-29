@@ -75,7 +75,19 @@ public final class ShadeSwitchPrefsTest {
         }
         assertSame(PanelStyle.SLIDE, PanelStyle.forPreference(null));
         assertSame(PanelStyle.SLIDE, PanelStyle.forPreference("glass"));
-        assertSame(PanelStyle.ONE_UI, PanelStyle.forPreference("one_ui"));
+    }
+
+    @Test
+    public void sliderOrderRunsFromNoOverlapToStock() {
+        assertEquals("slide", ShadeSwitchPrefs.styleAt(0));
+        assertEquals("one_ui", ShadeSwitchPrefs.styleAt(1));
+        assertEquals("stock", ShadeSwitchPrefs.styleAt(2));
+        for (int i = 0; i < 3; i++) {
+            assertEquals(i, ShadeSwitchPrefs.styleIndex(ShadeSwitchPrefs.styleAt(i)));
+        }
+        // "one_ui" was saved by 3.0 and must keep meaning the same animation.
+        assertSame(PanelStyle.REDUCED, PanelStyle.forPreference("one_ui"));
+        assertSame(PanelStyle.STOCK, PanelStyle.forPreference("stock"));
     }
 
     @Test

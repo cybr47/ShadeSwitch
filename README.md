@@ -9,12 +9,15 @@ Open ShadeSwitch from LSPosed.
 
 | Setting | What it does | Applies |
 | --- | --- | --- |
-| **Slide** (default) | Full-width pages move side by side and fade | Next swipe |
-| **One UI** | Samsung's short movement with a cleaner crossfade | Next swipe |
+| **Page overlap** | How much the two pages show through each other in a sideways swipe | Next swipe |
 | **Vertical swipe** | Swipe down on the header to switch panels instead of sideways | After restarting SystemUI |
 | **Hide Quick Settings row** | Removes the small tile row in Together style | After restarting SystemUI |
 
-The animation choice is for horizontal swipes, so it is disabled while Vertical swipe is on.
+Page overlap has three positions and is disabled while Vertical swipe is on:
+
+- **Slide** (default): no overlap. Full-width pages move side by side.
+- **Reduced**: Samsung's short movement, with the fades timed so only one page is readable.
+- **Stock**: Samsung's own movement and fades.
 
 ## Install
 
@@ -29,7 +32,7 @@ also clears the module's settings.
 
 - Samsung handles the gesture, the release decision, timing and panel state. ShadeSwitch draws each
   frame directly from Samsung's progress, with no springs or extra frame loop.
-- `HorizontalPanelTransitionHooks` runs one swipe session. `PanelStyle` holds the two animations.
+- `HorizontalPanelTransitionHooks` runs one swipe session. `PanelStyle` holds the three animations.
 - `QsSceneKeeper` keeps Quick Settings built while the shade is open.
   See [docs/SCENE-RETENTION.md](docs/SCENE-RETENTION.md).
 - Every hook is resolved once. A mismatch is logged and Samsung's behaviour stays. The optimisations
@@ -47,7 +50,7 @@ The LSPosed log should show, after restarting SystemUI:
 - `Quick Settings position coalescer installed`
 - `Native transition constraint coalescer installed`
 - `Native QS animator fan-out coalescer installed`
-- `Animation style: slide` (or `one_ui`)
+- `Animation style: slide` (`one_ui` is Reduced, `stock` is Stock)
 
 Perfetto traces that include SystemUI's app trace sections show `ShadeSwitch:start`,
 `ShadeSwitch:frame`, `ShadeSwitch:settle` and `ShadeSwitch:prepareQs`.

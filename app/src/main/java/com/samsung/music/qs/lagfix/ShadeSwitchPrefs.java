@@ -23,10 +23,14 @@ public final class ShadeSwitchPrefs {
     /** Hides the compact tile row on Samsung's Together notification panel. */
     public static final String KEY_HIDE_QUICK_QS_ROW = "hide_quick_qs_row";
 
-    /** Horizontal animation style: {@link #STYLE_SLIDE} or {@link #STYLE_ONE_UI}. */
+    /** How much the pages overlap in a horizontal swipe, from none to Samsung's own amount. */
     public static final String KEY_HORIZONTAL_STYLE = "horizontal_style";
     public static final String STYLE_SLIDE = "slide";
-    public static final String STYLE_ONE_UI = "one_ui";
+    /** Stored as "one_ui" since 3.0, so that choice is kept. */
+    public static final String STYLE_REDUCED = "one_ui";
+    public static final String STYLE_STOCK = "stock";
+    /** In slider order. */
+    private static final String[] STYLES = {STYLE_SLIDE, STYLE_REDUCED, STYLE_STOCK};
 
     /** Off ({@code false}) by default: selects stock Samsung horizontal swipe and animation. */
     public static final boolean DEFAULT_VERTICAL_SWIPE = false;
@@ -57,7 +61,18 @@ public final class ShadeSwitchPrefs {
 
     /** Missing and unknown values mean Slide, so older installs and typos stay on the default. */
     static String normalizeStyle(String value) {
-        return STYLE_ONE_UI.equals(value) ? STYLE_ONE_UI : STYLE_SLIDE;
+        return styleAt(styleIndex(value));
+    }
+
+    static String styleAt(int index) {
+        return STYLES[index];
+    }
+
+    static int styleIndex(String value) {
+        for (int i = 0; i < STYLES.length; i++) {
+            if (STYLES[i].equals(value)) return i;
+        }
+        return 0;
     }
 
     static String readStyle(SharedPreferences remotePrefs) {

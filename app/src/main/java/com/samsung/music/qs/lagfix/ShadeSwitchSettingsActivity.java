@@ -8,6 +8,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -75,7 +76,9 @@ public final class ShadeSwitchSettingsActivity extends Activity {
     private boolean hideRow;
     private String style = ShadeSwitchPrefs.STYLE_SLIDE;
 
-    private StyleOption slideOption, oneUiOption;
+    private StylePreview preview;
+    private StopSlider slider;
+    private final TextView[] stopNames = new TextView[3];
     private SwitchRow verticalRow, hideRowRow;
     private TextView styleReason, notice;
 
@@ -194,15 +197,27 @@ public final class ShadeSwitchSettingsActivity extends Activity {
         showStyle(style, animate);
         verticalRow.setEnabled(ready);
         hideRowRow.setEnabled(ready);
-        slideOption.setEnabled(ready && !vertical);
-        oneUiOption.setEnabled(ready && !vertical);
+        boolean choosable = ready && !vertical;
+        preview.setEnabled(choosable);
+        slider.setEnabled(choosable);
+        for (TextView name : stopNames) {
+            name.setAlpha(choosable ? 1f : SwitchRow.DISABLED_ALPHA);
+        }
         styleReason.setVisibility(ready && vertical ? View.VISIBLE : View.GONE);
     }
 
     private void showStyle(String value, boolean animate) {
-        boolean oneUi = ShadeSwitchPrefs.STYLE_ONE_UI.equals(value);
-        slideOption.setChecked(!oneUi, animate);
-        oneUiOption.setChecked(oneUi, animate);
+        int stop = ShadeSwitchPrefs.styleIndex(value);
+        slider.setChosen(stop, animate);
+        showStopName(stop);
+    }
+
+    private void showStopName(int stop) {
+        preview.setStyle(PanelStyle.forPreference(ShadeSwitchPrefs.styleAt(stop)));
+        for (int i = 0; i < stopNames.length; i++) {
+            stopNames[i].setTextColor(i == stop ? colors.primary : colors.secondaryText);
+            stopNames[i].setTypeface(i == stop ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        }
     }
 
     private void showNotice(String message, boolean isError, boolean toast) {
@@ -236,31 +251,54 @@ public final class ShadeSwitchSettingsActivity extends Activity {
         notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         add(page, notice, side, 8, 0);
 
-        addSection(page, R.string.section_animation, side);
-        LinearLayout options = new LinearLayout(this);
-        options.setBaselineAligned(false);
-        slideOption = new StyleOption(this, colors, R.string.style_slide, PanelStyle.SLIDE);
-        oneUiOption = new StyleOption(this, colors, R.string.style_one_ui, PanelStyle.ONE_UI);
-        options.addView(slideOption, ChoiceLayout.share());
-        options.addView(oneUiOption, ChoiceLayout.share());
-        add(page, options, side - dp(8), 4, 0);
+        addSection(page, R.string.section_overlap, side);
+        preview = new StylePreview(this, colors);
+        LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(dp(200), dp(184));
+        previewParams.gravity = Gravity.CENTER_HORIZONTAL;
+        previewParams.topMargin = dp(8);
+        page.addView(preview, previewParams);
+        CharSequence[] names = {getText(R.string.style_slide), getText(R.string.style_reduced),
+                getText(R.string.style_stock)};
+        slider = new StopSlider(this, colors, getText(R.string.section_overlap), names,
+                new StopSlider.Listener() {
+                    @Override
+                    public void onPreview(int stop) {
+                        showStopName(stop);
+                    }
+
+                    @Override
+                    public void onChosen(int stop) {
+                        chooseStyle(ShadeSwitchPrefs.styleAt(stop));
+                    }
+                });
+        add(page, slider, side, 16, 0);
+        LinearLayout nameRow = new LinearLayout(this);
+        // The slider already announces its value.
+        nameRow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        int[] gravity = {Gravity.START, Gravity.CENTER_HORIZONTAL, Gravity.END};
+        for (int i = 0; i < names.length; i++) {
+            stopNames[i] = label(0, 14, colors.secondaryText);
+            stopNames[i].setText(names[i]);
+            stopNames[i].setGravity(gravity[i]);
+            nameRow.addView(stopNames[i], new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        add(page, nameRow, side, 4, 0);
         styleReason = label(R.string.style_unavailable, 14, colors.secondaryText);
         add(page, styleReason, side, 4, 0);
 
         addSection(page, R.string.section_gesture, side);
         verticalRow = new SwitchRow(this, colors,
                 R.string.vertical_swipe_title, R.string.vertical_swipe_summary, side);
-        page.addView(verticalRow, ChoiceLayout.fill());
+        page.addView(verticalRow, fillWidth());
 
         addSection(page, R.string.together_style, side);
         hideRowRow = new SwitchRow(this, colors,
                 R.string.hide_quick_qs_title, R.string.hide_quick_qs_summary, side);
-        LinearLayout.LayoutParams last = ChoiceLayout.fill();
+        LinearLayout.LayoutParams last = fillWidth();
         last.bottomMargin = dp(24);
         page.addView(hideRowRow, last);
 
-        slideOption.setOnClickListener(view -> chooseStyle(ShadeSwitchPrefs.STYLE_SLIDE));
-        oneUiOption.setOnClickListener(view -> chooseStyle(ShadeSwitchPrefs.STYLE_ONE_UI));
         verticalRow.setOnClickListener(view ->
                 toggle(verticalRow, ShadeSwitchPrefs.KEY_VERTICAL_SWIPE, vertical));
         hideRowRow.setOnClickListener(view ->
@@ -269,7 +307,10 @@ public final class ShadeSwitchSettingsActivity extends Activity {
     }
 
     private void chooseStyle(String desired) {
-        if (saving || remotePrefs == null) return;
+        if (saving || remotePrefs == null) {
+            showStyle(style, true);
+            return;
+        }
         showStyle(desired, true);
         save(ShadeSwitchPrefs.KEY_HORIZONTAL_STYLE, desired, style);
     }
@@ -289,16 +330,21 @@ public final class ShadeSwitchSettingsActivity extends Activity {
 
     private TextView label(int textRes, float sp, int color) {
         TextView view = new TextView(this);
-        view.setText(textRes);
+        if (textRes != 0) view.setText(textRes);
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
         view.setTextColor(color);
         return view;
     }
 
     private void add(LinearLayout page, View view, int side, int topDp, int bottomDp) {
-        LinearLayout.LayoutParams params = ChoiceLayout.fill();
+        LinearLayout.LayoutParams params = fillWidth();
         params.setMargins(side, dp(topDp), side, dp(bottomDp));
         page.addView(view, params);
+    }
+
+    private static LinearLayout.LayoutParams fillWidth() {
+        return new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
     }
 
     private int dp(float value) {

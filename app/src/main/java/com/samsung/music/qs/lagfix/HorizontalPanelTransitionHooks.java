@@ -210,12 +210,11 @@ final class HorizontalPanelTransitionHooks {
         session.style.draw(qsShown, width, session.reversed, frame);
         session.frames++;
         session.applyPage(session.qsRootView, frame.qsX, frame.qsAlpha, panels);
-        // The clock, date and header buttons belong to the Notifications page.
-        float x = frame.notificationsX;
         float alpha = frame.notificationsAlpha;
-        session.applyPage(session.shadeRootView, x, alpha, panels);
-        session.applyPage(session.buttonView, x, alpha, panels);
-        session.applyPage(session.clockDateView, x, alpha, panels);
+        session.applyPage(session.shadeRootView, frame.notificationsX, alpha, panels);
+        // The clock, date and header buttons belong to the Notifications page.
+        session.applyPage(session.buttonView, frame.headerX, alpha, panels);
+        session.applyPage(session.clockDateView, frame.headerX, alpha, panels);
         session.keepStationary(session.headerView, panels);
         session.keepStationary(session.plmnView, panels);
         session.keepStationary(session.qsButtonsContainer, panels);

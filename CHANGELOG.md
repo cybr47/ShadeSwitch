@@ -1,5 +1,14 @@
 # Changelog
 
+## v3-dual-motion — 3.1.0
+
+- The animation choice is now a slider, **Slide – Reduced – Stock**, with one live preview.
+- New **Stock** position with Samsung's own movement and fades, drawn by ShadeSwitch so the
+  performance work still applies. Quick Settings' own header buttons fade with their page instead of
+  slightly later.
+- **Reduced** is what 3.0 called One UI. That choice is kept.
+- Quick Settings is prepared again after a rotation with the shade open, not on the next swipe.
+
 ## v3-dual-motion — 3.0.0
 
 **Smoother swipes**

@@ -15,12 +15,14 @@ import android.view.animation.PathInterpolator;
  */
 final class StylePreview extends View {
     private static final long LOOP_MS = 4200;
-    private static final float MOVE = 0.16f;
+    private static final float MOVE = 0.2f;
+    /** Styles move by real panel pixels, so draw as if on a phone-sized panel and scale down. */
+    private static final float PANEL_WIDTH = 1080f;
     /** A still that shows the movement when nothing is animating. */
     private static final float STILL = 0.3f;
 
     private final SettingsColors colors;
-    private final PanelStyle style;
+    private PanelStyle style = PanelStyle.SLIDE;
     private final PanelStyle.Frame frame = new PanelStyle.Frame();
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path screen = new Path();
@@ -28,25 +30,25 @@ final class StylePreview extends View {
     private final float density;
     private ValueAnimator loop;
     private boolean visible;
-    private boolean chosen;
     private float shown = STILL;
 
-    StylePreview(Context context, SettingsColors colors, PanelStyle style) {
+    StylePreview(Context context, SettingsColors colors) {
         super(context);
         this.colors = colors;
-        this.style = style;
         density = getResources().getDisplayMetrics().density;
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
 
-    void setChosen(boolean value) {
-        chosen = value;
+    void setStyle(PanelStyle value) {
+        if (style == value) return;
+        style = value;
         invalidate();
     }
 
     @Override
     public void setEnabled(boolean enabled) {
         super.setEnabled(enabled);
+        setAlpha(enabled ? 1f : SwitchRow.DISABLED_ALPHA);
         updateLoop();
     }
 
@@ -99,14 +101,15 @@ final class StylePreview extends View {
         canvas.save();
         canvas.clipPath(screen);
         canvas.drawColor(colors.surface);
-        style.draw(shown, getWidth(), false, frame);
-        drawNotifications(canvas, frame.notificationsX, frame.notificationsAlpha);
-        drawQuickSettings(canvas, frame.qsX, frame.qsAlpha);
+        style.draw(shown, PANEL_WIDTH, false, frame);
+        float scale = getWidth() / PANEL_WIDTH;
+        drawNotifications(canvas, frame.notificationsX * scale, frame.notificationsAlpha);
+        drawQuickSettings(canvas, frame.qsX * scale, frame.qsAlpha);
         canvas.restore();
     }
 
     private void setColor(float alpha) {
-        paint.setColor(chosen ? colors.primary : colors.outline);
+        paint.setColor(colors.primary);
         paint.setAlpha(Math.round(255 * alpha));
     }
 

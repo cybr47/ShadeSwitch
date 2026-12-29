@@ -1,10 +1,11 @@
 <resources>
     <string name="app_name">ShadeSwitch</string>
     <string name="xposed_description">Swipe left or right to switch between Notifications and Quick Settings.</string>
-    <string name="section_animation">Animation</string>
+    <string name="section_overlap">Page overlap</string>
     <string name="style_slide">Slide</string>
-    <string name="style_one_ui">One UI</string>
-    <string name="style_unavailable">Turn off vertical swipe to choose an animation.</string>
+    <string name="style_reduced">Reduced</string>
+    <string name="style_stock">Stock</string>
+    <string name="style_unavailable">Turn off vertical swipe to change this.</string>
     <string name="section_gesture">Gesture</string>
     <string name="vertical_swipe_title">Vertical swipe</string>
     <string name="vertical_swipe_summary">Swipe down on the header to switch panels.</string>
